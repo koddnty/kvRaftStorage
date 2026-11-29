@@ -6,6 +6,7 @@
 #include "rpc/rpcManager.hpp"
 #include "log.hpp"          // dfix: NodeLog 定义在 log.hpp；不 include 的话 NodeState/RaftNode 里用不了它
 #include "types.pb.h"
+#include "monitor/status_types.hpp"     // 监控快照的数据契约（纯 POD）
 
 namespace craft {
 
@@ -32,6 +33,9 @@ public:
     NodeState() = default;
     ~NodeState() = default;
 
+
+    friend std::ostream& operator<<(std::ostream& os, const NodeState& p);
+
     m_sylar::Task<void>  init(int id, size_t node_count, const std::string& log_path);
 
     m_sylar::Task<bool> becomeFollower(uint64_t term);         // 任意
@@ -46,6 +50,7 @@ public:
     [[nodiscard]] State getState() const {return m_node_state;}
     [[nodiscard]] int getId() const {return m_id;}
     [[nodiscard]] size_t getTerm() const { return m_term; }
+    [[nodiscard]] int64_t getVotedFor() const { return m_voted_for; }     // changed: 监控/调试用
     [[nodiscard]] int getVoteCount() const { return m_vote_count.load(); }
     [[nodiscard]] int getNodeCount() const {return m_votes.size(); }
 
@@ -138,6 +143,9 @@ public:
     // 状态函数
     [[nodiscard]] NodeState::State getState() const {return m_state.getState();}
     [[nodiscard]] RPC::RPCClient::ptr getClient() const {return m_mgr->getClient();}
+
+    // changed: 监控快照（内部持锁），供 src/web/monitor 轮询
+    m_sylar::Task<craft::web::NodeView> statusView();
 
 protected:
     // 心跳处理，由appendEntries路由到此

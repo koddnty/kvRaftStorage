@@ -50,6 +50,29 @@ static std::ostream& operator<< (std::ostream& os, const SyncMessageReply& messa
 
 
 // 节点状态 ----------------------------------------
+std::ostream& operator<<(std::ostream& os, const NodeState& p) {
+    os << "term: " << p.m_term
+        << "\nvote for: " << p.m_voted_for
+        << "\nrole: ";
+    switch (p.m_node_state) {
+        case NodeState::State::Follower:
+            os << "Follower";
+            break;
+        case NodeState::State::Candidate:
+            os << "Candidate";
+            break;
+        case NodeState::State::Leader:
+            os << "Leader";
+            break;
+        default:
+            os << "Unknown";
+            break;
+    }
+    return os;
+}
+
+
+
 m_sylar::Task<void> NodeState::init(int id, size_t node_count, const std::string& log_path) {
     m_id = id;
     m_votes.resize(node_count, 0);
@@ -70,7 +93,6 @@ m_sylar::Task<void> NodeState::init(int id, size_t node_count, const std::string
 }
 
 m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
-    M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为follower";
     if (term < m_term) {
         M_SYLAR_LOG_ERROR(g_logger) << "变为follower时term减小";
         co_return false;
@@ -92,12 +114,12 @@ m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
         // changed: 同任期只是降级，投票记录保持不变（本任期确实投过票）
         m_node_state = State::Follower;
     }
+    M_SYLAR_LOG_INFO(g_logger) << "节点状态更新:\n" << *this;
     co_return true;
 }
 
 
 m_sylar::Task<bool>  NodeState::becomeCandidate() {
-    M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为candidate";
     m_node_state = State::Candidate;
     m_voted_for = m_id;
 
@@ -115,6 +137,7 @@ m_sylar::Task<bool>  NodeState::becomeCandidate() {
         M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
         exit(1);
     }
+    M_SYLAR_LOG_INFO(g_logger) << "节点状态更新:\n" << *this;
     co_return true;
 }
 
@@ -135,6 +158,7 @@ m_sylar::Task<bool>  NodeState::becomeLeader() {
         M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
         exit(1);
     }
+    M_SYLAR_LOG_INFO(g_logger) << "节点状态更新:\n" << *this;
     co_return true;
 }
 
@@ -343,6 +367,55 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::push(const std::string& cmd) {
     w_lock.unlock();
     RespCode st = co_await appendEntries(m_log.getLastLogIdx());
     co_return st;
+}
+
+
+// 监控快照：持锁读取，供 src/web/monitor 轮询（GET /status）
+m_sylar::Task<craft::web::NodeView> RaftNode::statusView() {
+    craft::web::NodeView v;
+    // changed: 初始化未完成时不要去读 NodeLog/NodeState（它们可能正在被 m_log.init/m_state.init 改写）
+    if (m_rpc_state.load() != 2) {
+        v.id = m_id;
+        v.role = (m_rpc_state.load() == -1) ? "Error" : "Starting";
+        co_return v;
+    }
+    {
+        m_sylar::CoUniqueLock w_lock(m_mutex);
+        co_await w_lock.lock();
+
+        v.id = m_id;
+        switch (m_state.getState()) {
+            case NodeState::State::Leader:    v.role = "Leader";    break;
+            case NodeState::State::Candidate: v.role = "Candidate"; break;
+            case NodeState::State::Follower:  v.role = "Follower";  break;
+            default:                          v.role = "InValid";   break;
+        }
+        v.term          = m_state.getTerm();
+        v.voted_for     = m_state.getVotedFor();
+        v.commit_idx    = m_log.getCommitIndex();
+        v.applied_idx   = 0;                    // 状态机还没接，先固定 0
+        v.last_log_idx  = m_log.getLastLogIdx();
+        v.last_log_term = m_log.getLastLogTerm();
+        v.persist_idx   = m_log.getPersistIndex();
+        v.first_idx     = m_log.getFirstIdx();
+        v.seg_count     = m_log.getSegCount();
+        v.election_interval_ms = m_election_interval_time;
+
+        const uint64_t now = m_sylar::GetCurrentTime_ms();
+        const uint64_t hb  = m_recent_leader_heart.load();
+        v.since_heartbeat_ms = (now > hb) ? (now - hb) : 0;
+
+        for (size_t i = 0; i < m_peers_state.size(); ++i) {
+            if (static_cast<int>(i) == m_id) { continue; }
+            craft::web::PeerView p;
+            p.id             = static_cast<int>(i);
+            p.last_log_index = m_peers_state[i].last_log_index;
+            p.match_index    = m_peers_state[i].last_log_index;   // TODO: 有 match_index 后换成它
+            p.state = (m_peers_state[i].state == PeerState::State::Ready) ? "Ready" : "Init";
+            v.peers.push_back(std::move(p));
+        }
+    }
+    co_return v;
 }
 
 
@@ -744,7 +817,6 @@ m_sylar::Task<bool> RaftNode::becomeFollower(uint64_t term) {
     if (m_election_timer->getIsCanceled()) {
         m_election_timer->restart();
     }
-
     co_return co_await m_state.becomeFollower(term);
 }
 

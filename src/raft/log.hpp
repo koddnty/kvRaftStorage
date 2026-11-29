@@ -111,6 +111,7 @@ public:
     [[nodiscard]] uint64_t getCommitIndex() const {return m_commit_idx;}
 
     [[nodiscard]] uint64_t getPersistIndex() const { return m_persist_idx; }
+    [[nodiscard]] std::size_t getSegCount() const { return m_segs.size(); }   // changed: 监控用
     [[nodiscard]] int getFd() const { return m_fd; }
 
     // 检查logentry是否能进行日志复制

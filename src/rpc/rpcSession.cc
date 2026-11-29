@@ -240,7 +240,7 @@ m_sylar::Task<m_sylar::IOState> RPCSession::co_recvRpcRequest(Request& req) {
         if(recv_len == 0)
         {
 
-            M_SYLAR_LOG_WARN(g_logger) << "[rpc] peer " << req.id() << " 关闭了连接 (recv=0/EOF)";
+            M_SYLAR_LOG_DEBUG(g_logger) << "[rpc] peer " << req.id() << " 关闭了连接 (recv=0/EOF)";
             co_return m_sylar::IOState::CLOSED;
         }
         else if(recv_len < 0)

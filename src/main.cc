@@ -14,6 +14,7 @@
 #include "rpc/rpcConfig.hpp"
 #include "definations.hpp"
 #include  "raft/node.hpp"
+#include "monitor/monitor.hpp"
 using namespace craft;
 static auto g_logger = M_SYLAR_LOG_NAME("craft");
 
@@ -123,7 +124,9 @@ int main(int argc, char** argv) {
     server->bind(addr, 6);
 
     server->GET("/push", m_sylar::http::HttpServer::HandlerFunc(push));
-
+    craft::web::start(server, []() -> m_sylar::Task<craft::web::NodeView> {
+        co_return co_await node->statusView();
+    });
     server->start();
     M_SYLAR_LOG_INFO(g_logger) << "All Gate have been registered, ip:0.0.0.0:" << port;
 
