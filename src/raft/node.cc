@@ -50,28 +50,54 @@ static std::ostream& operator<< (std::ostream& os, const SyncMessageReply& messa
 
 
 // 节点状态 ----------------------------------------
-void NodeState::init(int id, size_t node_count) {
+m_sylar::Task<void> NodeState::init(int id, size_t node_count, const std::string& log_path) {
     m_id = id;
     m_votes.resize(node_count, 0);
+
+    StateMeta::State st =  co_await m_meta.load(id, log_path);
+    if (st == StateMeta::State::Failed) {
+        M_SYLAR_LOG_FATAL(g_logger) << "加载节点状态信息失败";
+        exit(1);
+    }
+    else if (st == StateMeta::State::Create) {
+        M_SYLAR_LOG_INFO(g_logger) << "初始化新的节点";
+    }
+
+    m_voted_for = m_meta.getVotedFor();
+    m_term = m_meta.getCurrentTerm();
+
+    M_SYLAR_LOG_INFO(g_logger) << "NodeState 初始化成功";
 }
 
-bool NodeState::becomeFollower(uint64_t term) {
+m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
     M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为follower";
     if (term < m_term) {
         M_SYLAR_LOG_ERROR(g_logger) << "变为follower时term减小";
+        co_return false;
     }
 
-    m_term = term;
-    m_node_state = State::Follower;
-    return true;
+    if (term > m_term) {
+        // changed: 任期前进 ⇒ 本任期还没投票；先落盘（否则重启后可能重复投票）
+        m_term = term;
+        m_voted_for = -1;
+        m_node_state = State::Follower;
+        m_meta.setCurrentTerm(m_term);
+        m_meta.setVotedFor(m_voted_for);
+        if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {
+            M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
+            exit(1);
+        }
+    }
+    else {
+        // changed: 同任期只是降级，投票记录保持不变（本任期确实投过票）
+        m_node_state = State::Follower;
+    }
+    co_return true;
 }
 
 
-bool NodeState::becomeCandidate() {
+m_sylar::Task<bool>  NodeState::becomeCandidate() {
     M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为candidate";
-
-
-
     m_node_state = State::Candidate;
     m_voted_for = m_id;
 
@@ -82,21 +108,34 @@ bool NodeState::becomeCandidate() {
     }
     m_votes[m_id] = 1;
     m_vote_count = 1;
-    return true;
+
+    m_meta.setCurrentTerm(m_term);
+    m_meta.setVotedFor(m_id);
+    if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {   // changed: 落盘失败直接停
+        M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
+        exit(1);
+    }
+    co_return true;
 }
 
 
-bool NodeState::becomeLeader() {
+m_sylar::Task<bool>  NodeState::becomeLeader() {
     M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为leader";
     if (m_node_state != State::Candidate) {
         M_SYLAR_LOG_WARN(g_logger) << "无效状态：无法从非candidate状态转换到leader状态，当前状态：" << static_cast<int>(m_node_state);
-        return false;
+        co_return false;
     }
 
     m_node_state = State::Leader;
     m_voted_for = m_id;
 
-    return true;
+    m_meta.setCurrentTerm(m_term);
+    m_meta.setVotedFor(m_id);
+    if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {   // changed: 落盘失败直接停
+        M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
+        exit(1);
+    }
+    co_return true;
 }
 
 
@@ -120,33 +159,47 @@ NodeState::VoteState NodeState::gainVote(int id, size_t term) {
 }
 
 
-NodeState::VoteState NodeState::castVote(int id, size_t term, const NodeLog& log, size_t last_log_index, size_t last_log_term) {
+m_sylar::Task<NodeState::VoteState> NodeState::castVote(int id, size_t term, const NodeLog& log, size_t last_log_index, size_t last_log_term) {
     if (term < m_term) {
-        return VoteState::FAILED;
+        co_return VoteState::FAILED;
     }
 
     if (term > m_term) {
         m_term = term;
         m_node_state = State::Follower;
         m_voted_for = -1;
-        return VoteState::RETRY;
+        // changed: 任期前进必须先落盘再返回 RETRY（否则崩溃后任期回退，可能重复投票）
+        m_meta.setCurrentTerm(m_term);
+        m_meta.setVotedFor(m_voted_for);
+        if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {
+            M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
+            exit(1);
+        }
+        co_return VoteState::RETRY;
     }
 
     if (m_voted_for != -1 && m_voted_for != id) {
-        return VoteState::FAILED;
+        co_return VoteState::FAILED;
     }
 
     if (last_log_term < log.getLastLogTerm()) {
-        return VoteState::FAILED;
+        co_return VoteState::FAILED;
     }
 
     if (last_log_term == log.getLastLogTerm() &&
         last_log_index < log.getLastLogIdx()) {
-        return VoteState::FAILED;
-        }
+        co_return VoteState::FAILED;
+    }
 
     m_voted_for = id;
-    return VoteState::SUCCESS;
+
+    m_meta.setCurrentTerm(m_term);
+    m_meta.setVotedFor(id);
+    if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {   // changed: 授票必须先落盘再回复
+        M_SYLAR_LOG_FATAL(g_logger) << "持久化节点状态失败(term=" << m_term << ")";
+        exit(1);
+    }
+    co_return VoteState::SUCCESS;
 }
 
 
@@ -168,7 +221,8 @@ m_sylar::Task<void> RaftNode::init(craft::RPC::RpcDefine& define, int node_id, c
 
     // 初始化节点状态信息
     m_node_count = define.nodes.size();
-    m_state.init(node_id, m_node_count);
+    // 必须 co_await（init 是协程）；状态文件与段文件放同一个节点目录 {log_path}{id}/
+    co_await m_state.init(node_id, m_node_count, log_path + std::to_string(node_id));
     m_peers_state.resize(m_node_count);
 
     // 初始化manager
@@ -225,6 +279,9 @@ m_sylar::Task<void> RaftNode::init(craft::RPC::RpcDefine& define, int node_id, c
         }
     );
 
+
+    // leader 定时器必须注册到 TimeManager，否则 restart()/创建后永远不会触发（心跳发不出去）
+    m_sylar::TimeManager::getInstance()->addTimer(m_leader_timer);
 
     // 路由注册
     // 投票请求
@@ -374,9 +431,9 @@ m_sylar::Task<void> RaftNode::handleRequestVote
         // 更新状态并设置响应内容
         NodeState::VoteState vote_granted = NodeState::VoteState::RETRY;
         while (vote_granted == NodeState::VoteState::RETRY) {
-            vote_granted = m_state.castVote(req_vote.candidate_id(), req_vote.term(),
-                         m_log,
-                         req_vote.last_log_index(), req_vote.last_log_term());
+            vote_granted = co_await m_state.castVote(req_vote.candidate_id(), req_vote.term(),
+                                                    m_log,
+                                                    req_vote.last_log_index(), req_vote.last_log_term());
         }
         reply.set_vote_granted(vote_granted == NodeState::VoteState::SUCCESS);
         reply.set_term(req_vote.term());
@@ -624,7 +681,6 @@ m_sylar::Task<void> RaftNode::handleAppendEntries
 
 
 m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::heartBeat() {
-
     // 心跳构造
     std::shared_ptr<AppendEntriesArgs> entries = std::make_shared<AppendEntriesArgs>();
 
@@ -678,7 +734,6 @@ m_sylar::Task<AppendEntriesReply> RaftNode::handleHeartBeat(const AppendEntriesA
 
 
 m_sylar::Task<bool> RaftNode::becomeFollower(uint64_t term) {
-
     if (m_state.getState() == NodeState::State::Follower && term == m_state.getTerm()) {
         m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
         co_return true;
@@ -690,7 +745,7 @@ m_sylar::Task<bool> RaftNode::becomeFollower(uint64_t term) {
         m_election_timer->restart();
     }
 
-    co_return m_state.becomeFollower(term);
+    co_return co_await m_state.becomeFollower(term);
 }
 
 m_sylar::Task<bool>  RaftNode::becomeCandidate() {
@@ -704,7 +759,7 @@ m_sylar::Task<bool>  RaftNode::becomeCandidate() {
     if (m_election_timer->getIsCanceled()) {
         m_election_timer->restart();
     }
-    co_return m_state.becomeCandidate();
+    co_return co_await m_state.becomeCandidate();
 
 }
 
@@ -720,7 +775,7 @@ m_sylar::Task<bool>  RaftNode::becomeLeader() {
         m_election_timer->cancel();
     }
 
-    bool rt = m_state.becomeLeader();
+    bool rt = co_await m_state.becomeLeader();
     if (!rt) {co_return rt; }
 
     // TODO 发送no - op日志

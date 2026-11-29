@@ -12,12 +12,7 @@ message LogEntry {
 // 日志状态信息
 message PersistentState {
     uint64 current_term = 1;    // 当前任期
-    int64 voted_for = 2;      // 投票对象
-    uint64 commit_idx = 3;     // 提交idx
-    uint64 applied_idx = 4;    // 应用idx
-
-    string last_log_file_name = 5;      // 最新日志文件名
-    string meta_name = 6;             // 元信息文件名
+    sint32 voted_for = 2;      // 投票对象
 }
 
 // 选举投票

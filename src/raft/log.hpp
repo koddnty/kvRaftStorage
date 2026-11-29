@@ -64,20 +64,14 @@ public:
         Create      // 未找到元信息，创建新的（全新节点：term=0, voted_for=-1）
     };
 
-    m_sylar::Task<State> load(int id, const std::string& name = "state_meta.ras");         // 加载meta信息, 实际名称 {id}_{name}
+    m_sylar::Task<State> load(int id, const std::string& dir, const std::string& name = "state_meta.ras");         // 加载meta信息, 实际名称 {id}_{name}
     m_sylar::Task<m_sylar::IOState> save();     // 原子落盘：写 .tmp → fdatasync → rename → fsync(dir)
 
     void setCurrentTerm (const uint64_t current_term) {m_meta.set_current_term(current_term); }
     void setVotedFor (const int64_t voted_for) {m_meta.set_voted_for(voted_for); }
-    void setCommitIdx (const uint64_t commit_idx) {m_meta.set_commit_idx(commit_idx); }
-    void setAppliedIdx (const uint64_t applied_idx) {m_meta.set_applied_idx(applied_idx); }
-    void setLastFileName (const std::string& name) {m_meta.set_last_log_file_name(name); }
 
     [[nodiscard]] uint64_t getCurrentTerm() const {return m_meta.current_term(); }
     [[nodiscard]] int64_t getVotedFor() const {return m_meta.voted_for(); }
-    [[nodiscard]] uint64_t getCommitIdx() const {return m_meta.commit_idx(); }
-    [[nodiscard]] uint64_t getAppliedIdx() const {return m_meta.applied_idx(); }
-    [[nodiscard]] std::string getLastFileName() const {return m_meta.last_log_file_name(); }
 
 private:
     PersistentState m_meta;
@@ -105,8 +99,8 @@ public:
     [[nodiscard]] bool matchLog(uint64_t prev_log_index, uint64_t prev_log_term) const;
     // 日志冲突: 从index处截断未提交日志，若日志已提交，返回失败。
     m_sylar::IOState truncateFrom(uint64_t index);
-
-    std::optional<uint64_t> getTermAt(uint64_t idx);        // 获取索引日志的term（内存优先，窗口外读盘；取不到 nullopt）
+    // 获取索引日志的term（内存优先，窗口外读盘；取不到 nullopt）
+    std::optional<uint64_t> getTermAt(uint64_t idx);
     // 内存窗口内直接拷；窗口外按段顺序扫描读盘（不加载进 NodeLog）。idx > last ⇒ 空结果。
     std::deque<LogEntry> getEntriesFrom(uint64_t idx, int32_t count);
 

@@ -181,9 +181,11 @@ static bool decodeState(const std::string& in, PersistentState& out) {
     return true;
 }
 
-m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& name) {
-    m_path = std::to_string(id) + "_" + name;
-    m_meta.set_meta_name(m_path);
+m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& dir, const std::string& name) {
+    // changed: dir 为状态文件所在目录（与段文件目录一致），实际路径 {dir}/{id}_{name}
+    std::string d = dir;
+    if (!d.empty() && d.back() != '/') { d += '/'; }
+    m_path = d + std::to_string(id) + "_" + name;
 
     const int fd = ::open(m_path.c_str(), O_RDONLY);
     if (fd < 0) {
@@ -191,9 +193,6 @@ m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& name)
             // 全新节点：term=0、未投票（用 -1，因为 0 是合法节点 id）
             m_meta.set_current_term(0);
             m_meta.set_voted_for(-1);
-            m_meta.set_commit_idx(0);
-            m_meta.set_applied_idx(0);
-            m_meta.set_last_log_file_name("");
             co_return State::Create;
         }
         M_SYLAR_LOG_ERROR(g_logger) << "[log] 打开状态文件失败: " << m_path
@@ -222,7 +221,7 @@ m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& name)
         co_return State::Failed;
     }
     if (m_meta.voted_for() == 0) {
-        // proto3 里 int64 无 presence：0 要么是真投给节点 0，要么是旧文件没写。这里按"投给节点 0"处理；
+        // proto3 里 sint32 无 presence：0 要么是真投给节点 0，要么是旧文件没写。这里按"投给节点 0"处理；
         // 由 create 分支保证新文件写 -1，所以正常不会出现歧义。
     }
     co_return State::Success;
@@ -230,7 +229,6 @@ m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& name)
 
 m_sylar::Task<m_sylar::IOState> StateMeta::save() {
     std::string path = m_path;
-    if (path.empty()) { path = m_meta.meta_name(); }
     if (path.empty()) {
         M_SYLAR_LOG_ERROR(g_logger) << "[log] 保存状态失败：路径未知（先调用 load）";
         co_return m_sylar::IOState::FAILED;

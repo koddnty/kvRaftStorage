@@ -32,14 +32,14 @@ public:
     NodeState() = default;
     ~NodeState() = default;
 
-    void init(int id, size_t node_count);
+    m_sylar::Task<void>  init(int id, size_t node_count, const std::string& log_path);
 
-    bool becomeFollower(uint64_t term);         // 任意
-    bool becomeCandidate();                     // follower
-    bool becomeLeader();                        // candidate
+    m_sylar::Task<bool> becomeFollower(uint64_t term);         // 任意
+    m_sylar::Task<bool> becomeCandidate();                     // follower
+    m_sylar::Task<bool> becomeLeader();                        // candidate
 
     VoteState gainVote(int id, size_t term); // 从id节点获得了投票
-    VoteState castVote(int id, size_t term, const NodeLog& log,size_t last_log_index, size_t last_log_term); // 给身在term的节点一票
+    m_sylar::Task<NodeState::VoteState> castVote(int id, size_t term, const NodeLog& log,size_t last_log_index, size_t last_log_term); // 给身在term的节点一票
 
     void setTerm(const size_t term) {m_term = term;}
 
@@ -58,6 +58,7 @@ private:
     std::vector<size_t> m_votes {0};                             // 节点投票信息
     std::atomic<int> m_vote_count {1};                          // 当前节点收到的投票数, 更新任期后重置为1
 
+    StateMeta m_meta;                           // 持久化
 };
 
 
@@ -160,6 +161,8 @@ private:
     std::atomic<int> m_rpc_state {0};           // -1 错误, 0 未初始化， 1 未开始， 2 已启动， 3 stop
     craft::RPCManager* m_mgr {nullptr};
     std::vector<PeerState> m_peers_state;      // 对端节点状态
+
+
 
     // 定时器设置
     uint64_t m_election_interval_time {0};

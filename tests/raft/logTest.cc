@@ -210,7 +210,7 @@ static m_sylar::Task<void> runAll() {
     // ============================== I. 状态元信息 ==============================
     std::printf("I. StateMeta（term/voted_for 单独存、原子写、损坏拒绝）\n");
     StateMeta sm;
-    check(co_await sm.load(7) == StateMeta::State::Create, "I1. 无状态文件 -> Create");
+    check(co_await sm.load(7, g_dir) == StateMeta::State::Create, "I1. 无状态文件 -> Create");
     check(sm.getCurrentTerm() == 0 && sm.getVotedFor() == -1,
           "I2. 全新节点默认 term=0, voted_for=-1（-1 表示未投票）",
           "term=" + S(sm.getCurrentTerm()) + " voted=" + std::to_string(sm.getVotedFor()));
@@ -219,7 +219,7 @@ static m_sylar::Task<void> runAll() {
     check(co_await sm.save() == m_sylar::IOState::SUCCESS, "I3. save 成功");
     {
         StateMeta r;
-        check(co_await r.load(7) == StateMeta::State::Success, "I4. 重新 load -> Success");
+        check(co_await r.load(7, g_dir) == StateMeta::State::Success, "I4. 重新 load -> Success");
         check(r.getCurrentTerm() == 42 && r.getVotedFor() == 3, "I5. term/voted_for 正确恢复",
               "term=" + S(r.getCurrentTerm()) + " voted=" + std::to_string(r.getVotedFor()));
     }
@@ -232,7 +232,7 @@ static m_sylar::Task<void> runAll() {
             ::close(fd);
         }
         StateMeta bad;
-        check(co_await bad.load(7) == StateMeta::State::Failed, "I6. 文件损坏 -> Failed");
+        check(co_await bad.load(7, g_dir) == StateMeta::State::Failed, "I6. 文件损坏 -> Failed");
     }
 
     // ============================== J. 指定段文件目录 ==============================

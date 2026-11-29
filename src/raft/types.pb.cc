@@ -37,12 +37,8 @@ struct LogEntryDefaultTypeInternal {
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 LogEntryDefaultTypeInternal _LogEntry_default_instance_;
 PROTOBUF_CONSTEXPR PersistentState::PersistentState(
     ::_pbi::ConstantInitialized): _impl_{
-    /*decltype(_impl_.last_log_file_name_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
-  , /*decltype(_impl_.meta_name_)*/{&::_pbi::fixed_address_empty_string, ::_pbi::ConstantInitialized{}}
-  , /*decltype(_impl_.current_term_)*/uint64_t{0u}
-  , /*decltype(_impl_.voted_for_)*/int64_t{0}
-  , /*decltype(_impl_.commit_idx_)*/uint64_t{0u}
-  , /*decltype(_impl_.applied_idx_)*/uint64_t{0u}
+    /*decltype(_impl_.current_term_)*/uint64_t{0u}
+  , /*decltype(_impl_.voted_for_)*/0
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct PersistentStateDefaultTypeInternal {
   PROTOBUF_CONSTEXPR PersistentStateDefaultTypeInternal()
@@ -152,10 +148,6 @@ const uint32_t TableStruct_types_2eproto::offsets[] PROTOBUF_SECTION_VARIABLE(pr
   ~0u,  // no _inlined_string_donated_
   PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.current_term_),
   PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.voted_for_),
-  PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.commit_idx_),
-  PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.applied_idx_),
-  PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.last_log_file_name_),
-  PROTOBUF_FIELD_OFFSET(::craft::PersistentState, _impl_.meta_name_),
   ~0u,  // no _has_bits_
   PROTOBUF_FIELD_OFFSET(::craft::RequestVoteArgs, _internal_metadata_),
   ~0u,  // no _extensions_
@@ -207,11 +199,11 @@ const uint32_t TableStruct_types_2eproto::offsets[] PROTOBUF_SECTION_VARIABLE(pr
 static const ::_pbi::MigrationSchema schemas[] PROTOBUF_SECTION_VARIABLE(protodesc_cold) = {
   { 0, -1, -1, sizeof(::craft::LogEntry)},
   { 8, -1, -1, sizeof(::craft::PersistentState)},
-  { 20, -1, -1, sizeof(::craft::RequestVoteArgs)},
-  { 30, -1, -1, sizeof(::craft::RequestVoteReply)},
-  { 38, -1, -1, sizeof(::craft::AppendEntriesArgs)},
-  { 50, -1, -1, sizeof(::craft::AppendEntriesReply)},
-  { 58, -1, -1, sizeof(::craft::SyncMessageReply)},
+  { 16, -1, -1, sizeof(::craft::RequestVoteArgs)},
+  { 26, -1, -1, sizeof(::craft::RequestVoteReply)},
+  { 34, -1, -1, sizeof(::craft::AppendEntriesArgs)},
+  { 46, -1, -1, sizeof(::craft::AppendEntriesReply)},
+  { 54, -1, -1, sizeof(::craft::SyncMessageReply)},
 };
 
 static const ::_pb::Message* const file_default_instances[] = {
@@ -226,26 +218,24 @@ static const ::_pb::Message* const file_default_instances[] = {
 
 const char descriptor_table_protodef_types_2eproto[] PROTOBUF_SECTION_VARIABLE(protodesc_cold) =
   "\n\013types.proto\022\005craft\")\n\010LogEntry\022\014\n\004term"
-  "\030\001 \001(\004\022\017\n\007command\030\002 \001(\014\"\222\001\n\017PersistentSt"
-  "ate\022\024\n\014current_term\030\001 \001(\004\022\021\n\tvoted_for\030\002"
-  " \001(\003\022\022\n\ncommit_idx\030\003 \001(\004\022\023\n\013applied_idx\030"
-  "\004 \001(\004\022\032\n\022last_log_file_name\030\005 \001(\t\022\021\n\tmet"
-  "a_name\030\006 \001(\t\"d\n\017RequestVoteArgs\022\014\n\004term\030"
-  "\001 \001(\004\022\024\n\014candidate_id\030\002 \001(\005\022\026\n\016last_log_"
-  "index\030\003 \001(\004\022\025\n\rlast_log_term\030\004 \001(\004\"6\n\020Re"
-  "questVoteReply\022\014\n\004term\030\001 \001(\004\022\024\n\014vote_gra"
-  "nted\030\002 \001(\010\"\234\001\n\021AppendEntriesArgs\022\014\n\004term"
-  "\030\001 \001(\004\022\021\n\tleader_id\030\002 \001(\005\022\026\n\016prev_log_in"
-  "dex\030\003 \001(\004\022\025\n\rprev_log_term\030\004 \001(\004\022 \n\007entr"
-  "ies\030\005 \003(\0132\017.craft.LogEntry\022\025\n\rleader_com"
-  "mit\030\006 \001(\004\"3\n\022AppendEntriesReply\022\014\n\004term\030"
-  "\001 \001(\004\022\017\n\007success\030\002 \001(\010\"R\n\020SyncMessageRep"
-  "ly\022\014\n\004term\030\001 \001(\004\022\026\n\016last_log_index\030\002 \001(\004"
-  "\022\030\n\020commit_log_index\030\003 \001(\004b\006proto3"
+  "\030\001 \001(\004\022\017\n\007command\030\002 \001(\014\":\n\017PersistentSta"
+  "te\022\024\n\014current_term\030\001 \001(\004\022\021\n\tvoted_for\030\002 "
+  "\001(\021\"d\n\017RequestVoteArgs\022\014\n\004term\030\001 \001(\004\022\024\n\014"
+  "candidate_id\030\002 \001(\005\022\026\n\016last_log_index\030\003 \001"
+  "(\004\022\025\n\rlast_log_term\030\004 \001(\004\"6\n\020RequestVote"
+  "Reply\022\014\n\004term\030\001 \001(\004\022\024\n\014vote_granted\030\002 \001("
+  "\010\"\234\001\n\021AppendEntriesArgs\022\014\n\004term\030\001 \001(\004\022\021\n"
+  "\tleader_id\030\002 \001(\005\022\026\n\016prev_log_index\030\003 \001(\004"
+  "\022\025\n\rprev_log_term\030\004 \001(\004\022 \n\007entries\030\005 \003(\013"
+  "2\017.craft.LogEntry\022\025\n\rleader_commit\030\006 \001(\004"
+  "\"3\n\022AppendEntriesReply\022\014\n\004term\030\001 \001(\004\022\017\n\007"
+  "success\030\002 \001(\010\"R\n\020SyncMessageReply\022\014\n\004ter"
+  "m\030\001 \001(\004\022\026\n\016last_log_index\030\002 \001(\004\022\030\n\020commi"
+  "t_log_index\030\003 \001(\004b\006proto3"
   ;
 static ::_pbi::once_flag descriptor_table_types_2eproto_once;
 const ::_pbi::DescriptorTable descriptor_table_types_2eproto = {
-    false, false, 674, descriptor_table_protodef_types_2eproto,
+    false, false, 585, descriptor_table_protodef_types_2eproto,
     "types.proto",
     &descriptor_table_types_2eproto_once, nullptr, 0, 7,
     schemas, file_default_instances, TableStruct_types_2eproto::offsets,
@@ -501,34 +491,14 @@ PersistentState::PersistentState(const PersistentState& from)
   : ::PROTOBUF_NAMESPACE_ID::Message() {
   PersistentState* const _this = this; (void)_this;
   new (&_impl_) Impl_{
-      decltype(_impl_.last_log_file_name_){}
-    , decltype(_impl_.meta_name_){}
-    , decltype(_impl_.current_term_){}
+      decltype(_impl_.current_term_){}
     , decltype(_impl_.voted_for_){}
-    , decltype(_impl_.commit_idx_){}
-    , decltype(_impl_.applied_idx_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
   _internal_metadata_.MergeFrom<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(from._internal_metadata_);
-  _impl_.last_log_file_name_.InitDefault();
-  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
-    _impl_.last_log_file_name_.Set("", GetArenaForAllocation());
-  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
-  if (!from._internal_last_log_file_name().empty()) {
-    _this->_impl_.last_log_file_name_.Set(from._internal_last_log_file_name(), 
-      _this->GetArenaForAllocation());
-  }
-  _impl_.meta_name_.InitDefault();
-  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
-    _impl_.meta_name_.Set("", GetArenaForAllocation());
-  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
-  if (!from._internal_meta_name().empty()) {
-    _this->_impl_.meta_name_.Set(from._internal_meta_name(), 
-      _this->GetArenaForAllocation());
-  }
   ::memcpy(&_impl_.current_term_, &from._impl_.current_term_,
-    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.applied_idx_) -
-    reinterpret_cast<char*>(&_impl_.current_term_)) + sizeof(_impl_.applied_idx_));
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.voted_for_) -
+    reinterpret_cast<char*>(&_impl_.current_term_)) + sizeof(_impl_.voted_for_));
   // @@protoc_insertion_point(copy_constructor:craft.PersistentState)
 }
 
@@ -537,22 +507,10 @@ inline void PersistentState::SharedCtor(
   (void)arena;
   (void)is_message_owned;
   new (&_impl_) Impl_{
-      decltype(_impl_.last_log_file_name_){}
-    , decltype(_impl_.meta_name_){}
-    , decltype(_impl_.current_term_){uint64_t{0u}}
-    , decltype(_impl_.voted_for_){int64_t{0}}
-    , decltype(_impl_.commit_idx_){uint64_t{0u}}
-    , decltype(_impl_.applied_idx_){uint64_t{0u}}
+      decltype(_impl_.current_term_){uint64_t{0u}}
+    , decltype(_impl_.voted_for_){0}
     , /*decltype(_impl_._cached_size_)*/{}
   };
-  _impl_.last_log_file_name_.InitDefault();
-  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
-    _impl_.last_log_file_name_.Set("", GetArenaForAllocation());
-  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
-  _impl_.meta_name_.InitDefault();
-  #ifdef PROTOBUF_FORCE_COPY_DEFAULT_STRING
-    _impl_.meta_name_.Set("", GetArenaForAllocation());
-  #endif // PROTOBUF_FORCE_COPY_DEFAULT_STRING
 }
 
 PersistentState::~PersistentState() {
@@ -566,8 +524,6 @@ PersistentState::~PersistentState() {
 
 inline void PersistentState::SharedDtor() {
   GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
-  _impl_.last_log_file_name_.Destroy();
-  _impl_.meta_name_.Destroy();
 }
 
 void PersistentState::SetCachedSize(int size) const {
@@ -580,11 +536,9 @@ void PersistentState::Clear() {
   // Prevent compiler warnings about cached_has_bits being unused
   (void) cached_has_bits;
 
-  _impl_.last_log_file_name_.ClearToEmpty();
-  _impl_.meta_name_.ClearToEmpty();
   ::memset(&_impl_.current_term_, 0, static_cast<size_t>(
-      reinterpret_cast<char*>(&_impl_.applied_idx_) -
-      reinterpret_cast<char*>(&_impl_.current_term_)) + sizeof(_impl_.applied_idx_));
+      reinterpret_cast<char*>(&_impl_.voted_for_) -
+      reinterpret_cast<char*>(&_impl_.current_term_)) + sizeof(_impl_.voted_for_));
   _internal_metadata_.Clear<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>();
 }
 
@@ -602,47 +556,11 @@ const char* PersistentState::_InternalParse(const char* ptr, ::_pbi::ParseContex
         } else
           goto handle_unusual;
         continue;
-      // int64 voted_for = 2;
+      // sint32 voted_for = 2;
       case 2:
         if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
-          _impl_.voted_for_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          _impl_.voted_for_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarintZigZag32(&ptr);
           CHK_(ptr);
-        } else
-          goto handle_unusual;
-        continue;
-      // uint64 commit_idx = 3;
-      case 3:
-        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
-          _impl_.commit_idx_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
-          CHK_(ptr);
-        } else
-          goto handle_unusual;
-        continue;
-      // uint64 applied_idx = 4;
-      case 4:
-        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
-          _impl_.applied_idx_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
-          CHK_(ptr);
-        } else
-          goto handle_unusual;
-        continue;
-      // string last_log_file_name = 5;
-      case 5:
-        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 42)) {
-          auto str = _internal_mutable_last_log_file_name();
-          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
-          CHK_(ptr);
-          CHK_(::_pbi::VerifyUTF8(str, "craft.PersistentState.last_log_file_name"));
-        } else
-          goto handle_unusual;
-        continue;
-      // string meta_name = 6;
-      case 6:
-        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 50)) {
-          auto str = _internal_mutable_meta_name();
-          ptr = ::_pbi::InlineGreedyStringParser(str, ptr, ctx);
-          CHK_(ptr);
-          CHK_(::_pbi::VerifyUTF8(str, "craft.PersistentState.meta_name"));
         } else
           goto handle_unusual;
         continue;
@@ -681,42 +599,10 @@ uint8_t* PersistentState::_InternalSerialize(
     target = ::_pbi::WireFormatLite::WriteUInt64ToArray(1, this->_internal_current_term(), target);
   }
 
-  // int64 voted_for = 2;
+  // sint32 voted_for = 2;
   if (this->_internal_voted_for() != 0) {
     target = stream->EnsureSpace(target);
-    target = ::_pbi::WireFormatLite::WriteInt64ToArray(2, this->_internal_voted_for(), target);
-  }
-
-  // uint64 commit_idx = 3;
-  if (this->_internal_commit_idx() != 0) {
-    target = stream->EnsureSpace(target);
-    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(3, this->_internal_commit_idx(), target);
-  }
-
-  // uint64 applied_idx = 4;
-  if (this->_internal_applied_idx() != 0) {
-    target = stream->EnsureSpace(target);
-    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(4, this->_internal_applied_idx(), target);
-  }
-
-  // string last_log_file_name = 5;
-  if (!this->_internal_last_log_file_name().empty()) {
-    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
-      this->_internal_last_log_file_name().data(), static_cast<int>(this->_internal_last_log_file_name().length()),
-      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
-      "craft.PersistentState.last_log_file_name");
-    target = stream->WriteStringMaybeAliased(
-        5, this->_internal_last_log_file_name(), target);
-  }
-
-  // string meta_name = 6;
-  if (!this->_internal_meta_name().empty()) {
-    ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::VerifyUtf8String(
-      this->_internal_meta_name().data(), static_cast<int>(this->_internal_meta_name().length()),
-      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::SERIALIZE,
-      "craft.PersistentState.meta_name");
-    target = stream->WriteStringMaybeAliased(
-        6, this->_internal_meta_name(), target);
+    target = ::_pbi::WireFormatLite::WriteSInt32ToArray(2, this->_internal_voted_for(), target);
   }
 
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
@@ -735,38 +621,14 @@ size_t PersistentState::ByteSizeLong() const {
   // Prevent compiler warnings about cached_has_bits being unused
   (void) cached_has_bits;
 
-  // string last_log_file_name = 5;
-  if (!this->_internal_last_log_file_name().empty()) {
-    total_size += 1 +
-      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
-        this->_internal_last_log_file_name());
-  }
-
-  // string meta_name = 6;
-  if (!this->_internal_meta_name().empty()) {
-    total_size += 1 +
-      ::PROTOBUF_NAMESPACE_ID::internal::WireFormatLite::StringSize(
-        this->_internal_meta_name());
-  }
-
   // uint64 current_term = 1;
   if (this->_internal_current_term() != 0) {
     total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_current_term());
   }
 
-  // int64 voted_for = 2;
+  // sint32 voted_for = 2;
   if (this->_internal_voted_for() != 0) {
-    total_size += ::_pbi::WireFormatLite::Int64SizePlusOne(this->_internal_voted_for());
-  }
-
-  // uint64 commit_idx = 3;
-  if (this->_internal_commit_idx() != 0) {
-    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_commit_idx());
-  }
-
-  // uint64 applied_idx = 4;
-  if (this->_internal_applied_idx() != 0) {
-    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_applied_idx());
+    total_size += ::_pbi::WireFormatLite::SInt32SizePlusOne(this->_internal_voted_for());
   }
 
   return MaybeComputeUnknownFieldsSize(total_size, &_impl_._cached_size_);
@@ -787,23 +649,11 @@ void PersistentState::MergeImpl(::PROTOBUF_NAMESPACE_ID::Message& to_msg, const 
   uint32_t cached_has_bits = 0;
   (void) cached_has_bits;
 
-  if (!from._internal_last_log_file_name().empty()) {
-    _this->_internal_set_last_log_file_name(from._internal_last_log_file_name());
-  }
-  if (!from._internal_meta_name().empty()) {
-    _this->_internal_set_meta_name(from._internal_meta_name());
-  }
   if (from._internal_current_term() != 0) {
     _this->_internal_set_current_term(from._internal_current_term());
   }
   if (from._internal_voted_for() != 0) {
     _this->_internal_set_voted_for(from._internal_voted_for());
-  }
-  if (from._internal_commit_idx() != 0) {
-    _this->_internal_set_commit_idx(from._internal_commit_idx());
-  }
-  if (from._internal_applied_idx() != 0) {
-    _this->_internal_set_applied_idx(from._internal_applied_idx());
   }
   _this->_internal_metadata_.MergeFrom<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(from._internal_metadata_);
 }
@@ -821,20 +671,10 @@ bool PersistentState::IsInitialized() const {
 
 void PersistentState::InternalSwap(PersistentState* other) {
   using std::swap;
-  auto* lhs_arena = GetArenaForAllocation();
-  auto* rhs_arena = other->GetArenaForAllocation();
   _internal_metadata_.InternalSwap(&other->_internal_metadata_);
-  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
-      &_impl_.last_log_file_name_, lhs_arena,
-      &other->_impl_.last_log_file_name_, rhs_arena
-  );
-  ::PROTOBUF_NAMESPACE_ID::internal::ArenaStringPtr::InternalSwap(
-      &_impl_.meta_name_, lhs_arena,
-      &other->_impl_.meta_name_, rhs_arena
-  );
   ::PROTOBUF_NAMESPACE_ID::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(PersistentState, _impl_.applied_idx_)
-      + sizeof(PersistentState::_impl_.applied_idx_)
+      PROTOBUF_FIELD_OFFSET(PersistentState, _impl_.voted_for_)
+      + sizeof(PersistentState::_impl_.voted_for_)
       - PROTOBUF_FIELD_OFFSET(PersistentState, _impl_.current_term_)>(
           reinterpret_cast<char*>(&_impl_.current_term_),
           reinterpret_cast<char*>(&other->_impl_.current_term_));
