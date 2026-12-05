@@ -2,6 +2,7 @@
 
 
 namespace craft {
+static auto g_logger = M_SYLAR_LOG_NAME("craft");
 
 
 // 节点状态 ----------------------------------------

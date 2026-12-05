@@ -58,7 +58,8 @@ m_sylar::Task<void> RaftNode::init(craft::RPC::RpcDefine& define, int node_id, c
     // 初始化节点状态信息
     m_node_count = define.nodes.size();
     // 必须 co_await（init 是协程）；状态文件与段文件放同一个节点目录 {log_path}{id}/
-    co_await m_state.init(node_id, m_node_count, log_path + std::to_string(node_id));
+    m_state = std::make_shared<NodeState>();
+    co_await m_state->init(node_id, m_node_count, log_path + std::to_string(node_id));
     m_peers_state.resize(m_node_count);
 
     // 初始化manager
@@ -67,7 +68,8 @@ m_sylar::Task<void> RaftNode::init(craft::RPC::RpcDefine& define, int node_id, c
     m_mgr->create();
 
     // 节点数据初始化
-    co_await m_log.init(m_id, log_path + std::to_string(m_id));
+    m_log = std::make_shared<NodeLog>();
+    co_await m_log->init(m_id, log_path + std::to_string(m_id));
 
     // 初始化client,server
     const int peers = co_await m_mgr->getClient()->init(define, m_id);
@@ -160,24 +162,24 @@ m_sylar::Task<void> RaftNode::stop() {
 
 // 使用函数
 m_sylar::Task<RaftNode::RespCode> RaftNode::push(const std::string& cmd) {
-    if (m_state.getState() != NodeState::State::Leader) {co_return RespCode::InvalidState; }
+    if (m_state->getState() != NodeState::State::Leader) {co_return RespCode::InvalidState; }
     // 日志和任期匹配,进行日志复制
     // 日志追加
     LogEntry entry;
 
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
-    entry.set_term(m_state.getTerm());
+    entry.set_term(m_state->getTerm());
     entry.set_command(cmd);
-    m_log.appendLog(entry);
-    uint64_t idx = m_log.getLastLogIdx();
-    if (m_sylar::IOState::SUCCESS != m_log.persistLog(idx)) {
-        m_log.truncateFrom(idx);
+    m_log->appendLog(entry);
+    uint64_t idx = m_log->getLastLogIdx();
+    if (m_sylar::IOState::SUCCESS != m_log->persistLog(idx)) {
+        m_log->truncateFrom(idx);
         co_return RespCode::PersistError;
     }
 
     w_lock.unlock();
-    RespCode st = co_await appendEntries(m_log.getLastLogIdx());
+    RespCode st = co_await appendEntries(m_log->getLastLogIdx());
     co_return st;
 }
 
@@ -185,7 +187,7 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::push(const std::string& cmd) {
 // 监控快照：持锁读取，供 src/web/monitor 轮询（GET /status）
 m_sylar::Task<craft::web::NodeView> RaftNode::statusView() {
     craft::web::NodeView v;
-    // changed: 初始化未完成时不要去读 NodeLog/NodeState（它们可能正在被 m_log.init/m_state.init 改写）
+    // changed: 初始化未完成时不要去读 NodeLog/NodeState（它们可能正在被 m_log->init/m_state->init 改写）
     if (m_rpc_state.load() != 2) {
         v.id = m_id;
         v.role = (m_rpc_state.load() == -1) ? "Error" : "Starting";
@@ -196,21 +198,21 @@ m_sylar::Task<craft::web::NodeView> RaftNode::statusView() {
         co_await w_lock.lock();
 
         v.id = m_id;
-        switch (m_state.getState()) {
+        switch (m_state->getState()) {
             case NodeState::State::Leader:    v.role = "Leader";    break;
             case NodeState::State::Candidate: v.role = "Candidate"; break;
             case NodeState::State::Follower:  v.role = "Follower";  break;
             default:                          v.role = "InValid";   break;
         }
-        v.term          = m_state.getTerm();
-        v.voted_for     = m_state.getVotedFor();
-        v.commit_idx    = m_log.getCommitIndex();
+        v.term          = m_state->getTerm();
+        v.voted_for     = m_state->getVotedFor();
+        v.commit_idx    = m_log->getCommitIndex();
         v.applied_idx   = 0;                    // 状态机还没接，先固定 0
-        v.last_log_idx  = m_log.getLastLogIdx();
-        v.last_log_term = m_log.getLastLogTerm();
-        v.persist_idx   = m_log.getPersistIndex();
-        v.first_idx     = m_log.getFirstIdx();
-        v.seg_count     = m_log.getSegCount();
+        v.last_log_idx  = m_log->getLastLogIdx();
+        v.last_log_term = m_log->getLastLogTerm();
+        v.persist_idx   = m_log->getPersistIndex();
+        v.first_idx     = m_log->getFirstIdx();
+        v.seg_count     = m_log->getSegCount();
         v.election_interval_ms = m_election_interval_time;
 
         const uint64_t now = m_sylar::GetCurrentTime_ms();
@@ -247,10 +249,10 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::startElection() {
     // 装配请求
     auto req_bytes = std::make_shared<std::string>();
     craft::RequestVoteArgs req_vote;
-    req_vote.set_term(m_state.getTerm());                      // 任期
-    req_vote.set_candidate_id(m_state.getId());                 // 节点id
-    req_vote.set_last_log_index(m_log.getLastLogIdx());
-    req_vote.set_last_log_term(m_log.getLastLogTerm());
+    req_vote.set_term(m_state->getTerm());                      // 任期
+    req_vote.set_candidate_id(m_state->getId());                 // 节点id
+    req_vote.set_last_log_index(m_log->getLastLogIdx());
+    req_vote.set_last_log_term(m_log->getLastLogTerm());
     *req_bytes = req_vote.SerializeAsString();
 
 
@@ -273,24 +275,10 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::startElection() {
         co_await w_lock.lock();
         RequestVoteReply reply;
         reply.ParseFromString(*resp_bytes);
-        if (reply.vote_granted() == true) {
-            if (m_state.gainVote(i, reply.term()) == NodeState::VoteState::SUCCESS) {
-                // 从i中获得了一个投票
-                M_SYLAR_LOG_DEBUG(g_logger) << "从节点 " << i << " 中获得一个投票，当前状态：term "
-                    << m_state.getTerm() << " votes: " << m_state.getVoteCount() << "/" << m_node_count;
-            }
-            else {
-                M_SYLAR_LOG_INFO(g_logger) << "未能从节点 " << i << " 中获得投票";
-                if (m_state.getTerm() < reply.term()) {
-                    M_SYLAR_LOG_DEBUG(g_logger) << "对方此时term较大，终止选举，回退为follower";
-                    co_await becomeFollower(reply.term());
-                    co_return;
-                }
-            }
-        }
+
 
         // 停止检查
-        if (m_state.getVoteCount() * 2 > m_state.getNodeCount()) {
+        if (m_state->getVoteCount() * 2 > m_state->getNodeCount()) {
             co_await becomeLeader();
             break;
         }
@@ -316,8 +304,8 @@ m_sylar::Task<void> RaftNode::handleRequestVote
         // 更新状态并设置响应内容
         NodeState::VoteState vote_granted = NodeState::VoteState::RETRY;
         while (vote_granted == NodeState::VoteState::RETRY) {
-            vote_granted = co_await m_state.castVote(req_vote.candidate_id(), req_vote.term(),
-                                                    m_log,
+            vote_granted = co_await m_state->castVote(req_vote.candidate_id(), req_vote.term(),
+                                                    *m_log,
                                                     req_vote.last_log_index(), req_vote.last_log_term());
         }
         reply.set_vote_granted(vote_granted == NodeState::VoteState::SUCCESS);
@@ -353,7 +341,7 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntries(uint64_t idx) {
         RespCode rt = co_await appendEntriesTo(idx, i);
 
 
-        if (rt == RespCode::InvalidState && m_state.getState() != NodeState::State::Leader) {
+        if (rt == RespCode::InvalidState && m_state->getState() != NodeState::State::Leader) {
             co_return RespCode::InvalidState;
         }
 
@@ -366,10 +354,10 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntries(uint64_t idx) {
 
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
-    if (successed_number * 2 > m_node_count && m_state.getTerm() == m_log.getTermAt(idx)) {
+    if (successed_number * 2 > m_node_count && m_state->getTerm() == m_log->getTermAt(idx)) {
         // 日志可提交
 
-        if (!m_log.commitLog(idx)) {
+        if (!m_log->commitLog(idx)) {
             w_lock.unlock();
             M_SYLAR_LOG_ERROR(g_logger) << "日志提交失败";
             co_return RespCode::CommitError;
@@ -385,8 +373,8 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::appendDetectEntries() 
     for (int i = 0; i < m_node_count; i++) {
         if (i == m_id) {continue; }
         // 日志同步
-        RespCode rt = co_await appendEntriesTo(m_log.getLastLogIdx(), i, /*detection=*/true);
-        if (rt == RespCode::InvalidState && m_state.getState() != NodeState::State::Leader) {
+        RespCode rt = co_await appendEntriesTo(m_log->getLastLogIdx(), i, /*detection=*/true);
+        if (rt == RespCode::InvalidState && m_state->getState() != NodeState::State::Leader) {
             co_return;
         }
 
@@ -406,18 +394,18 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntriesTo(uint64_t idx, size_t
         co_await w_lock.lock();
 
         if (node_id == m_id) {co_return RespCode::SUCCESS; }
-        if (idx > m_log.getLastLogIdx()) {
+        if (idx > m_log->getLastLogIdx()) {
             w_lock.unlock();
-            M_SYLAR_LOG_ERROR(g_logger) << "尝试复制不存在的日志，索引为: " << idx << "  当前最新索引: " << m_log.getLastLogIdx();
+            M_SYLAR_LOG_ERROR(g_logger) << "尝试复制不存在的日志，索引为: " << idx << "  当前最新索引: " << m_log->getLastLogIdx();
             co_return RespCode::MisMatchLog;
         }
-        if (m_state.getState() != NodeState::State::Leader) {co_return RespCode::InvalidState;}
+        if (m_state->getState() != NodeState::State::Leader) {co_return RespCode::InvalidState;}
 
 
 
         entries->set_leader_id(m_id);
-        entries->set_term(m_state.getTerm());
-        entries->set_leader_commit(m_log.getCommitIndex());
+        entries->set_term(m_state->getTerm());
+        entries->set_leader_commit(m_log->getCommitIndex());
         entries->set_prev_log_index(idx - 1);
 
         const uint64_t prev = (idx == 0) ? 0 : idx - 1;
@@ -426,7 +414,7 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntriesTo(uint64_t idx, size_t
             entries->set_prev_log_term(0);              // 索引 0 是哨兵，term 恒为 0
         }
         else {
-            auto log_term = m_log.getTermAt(prev);
+            auto log_term = m_log->getTermAt(prev);
             if (log_term.has_value()) {
                 entries->set_prev_log_term(*log_term);
             }
@@ -439,7 +427,7 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntriesTo(uint64_t idx, size_t
     if (idx != 0 && !detection) {
         LogEntry* new_entry = entries->add_entries();
         try {
-            new_entry->CopyFrom(m_log.getEntriesFrom(idx, 1).back());
+            new_entry->CopyFrom(m_log->getEntriesFrom(idx, 1).back());
         } catch (const std::exception& e) {
             M_SYLAR_LOG_ERROR(g_logger) << e.what();
         }
@@ -467,12 +455,12 @@ m_sylar::Task<RaftNode::RespCode> RaftNode::appendEntriesTo(uint64_t idx, size_t
     {
         m_sylar::CoUniqueLock w_lock(m_mutex);
         co_await w_lock.lock();
-        if (m_state.getState() != NodeState::State::Leader) {
+        if (m_state->getState() != NodeState::State::Leader) {
             M_SYLAR_LOG_DEBUG(g_logger) << "日志复制/心跳终止，节点状态变化";
             co_return RespCode::InvalidState;
         }
 
-        if (reply.term() > m_state.getTerm()) {     // 对方term更大
+        if (reply.term() > m_state->getTerm()) {     // 对方term更大
             // 回退至follower
             co_await becomeFollower(reply.term());
             co_return RespCode::InvalidState;
@@ -521,26 +509,26 @@ m_sylar::Task<void> RaftNode::handleAppendEntries
         // 日志和任期匹配,进行日志复制
         // 日志追加
         for (uint64_t i = 0; i < entries.entries_size(); i++) {
-            if (m_log.getTermAt(entries.prev_log_index() + i + 1).has_value() &&
-                entries.entries(i).term() == m_log.getTermAt(entries.prev_log_index() + i + 1)) {
+            if (m_log->getTermAt(entries.prev_log_index() + i + 1).has_value() &&
+                entries.entries(i).term() == m_log->getTermAt(entries.prev_log_index() + i + 1)) {
                 continue;
             }
-            if (m_sylar::IOState::SUCCESS !=  m_log.truncateFrom(entries.prev_log_index() + i + 1)) {
+            if (m_sylar::IOState::SUCCESS !=  m_log->truncateFrom(entries.prev_log_index() + i + 1)) {
                 M_SYLAR_LOG_ERROR(g_logger) << "截断失败，程序停止";
                 assert(false);
             }
-            m_log.appendLog(entries.entries(i));
+            m_log->appendLog(entries.entries(i));
         }
         // 日志持久化
-        if (m_sylar::IOState::SUCCESS == m_log.persistLog(m_log.getLastLogIdx())) {
+        if (m_sylar::IOState::SUCCESS == m_log->persistLog(m_log->getLastLogIdx())) {
             // 节点信息更新
             // 日志提交
-            m_log.commitLog(std::min(entries.leader_commit(), m_log.getLastLogIdx()));
+            m_log->commitLog(std::min(entries.leader_commit(), m_log->getLastLogIdx()));
 
             // 日志复制完成, 返回成功报文
             AppendEntriesReply reply;
             reply.set_success(true);
-            reply.set_term(m_state.getTerm());
+            reply.set_term(m_state->getTerm());
             w_lock.unlock();
             resp.set_data(reply.SerializeAsString());
         }
@@ -548,7 +536,7 @@ m_sylar::Task<void> RaftNode::handleAppendEntries
             M_SYLAR_LOG_ERROR(g_logger) << "日志复制失败：磁盘写入错误";
             AppendEntriesReply reply;
             reply.set_success(false);
-            reply.set_term(m_state.getTerm());
+            reply.set_term(m_state->getTerm());
             w_lock.unlock();
             resp.set_data(reply.SerializeAsString());
         }
@@ -573,15 +561,15 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::heartBeat() {
         m_sylar::CoUniqueLock w_lock(m_mutex);
         co_await w_lock.lock();
         // 状态检查
-        if (m_state.getState() != NodeState::State::Leader) {
+        if (m_state->getState() != NodeState::State::Leader) {
             co_return;
         }
 
-        entries->set_term(m_state.getTerm());
-        entries->set_leader_commit(m_log.getCommitIndex());
+        entries->set_term(m_state->getTerm());
+        entries->set_leader_commit(m_log->getCommitIndex());
         entries->set_leader_id(m_id);
-        entries->set_prev_log_index(m_log.getLastLogIdx());
-        entries->set_prev_log_term(m_log.getLastLogTerm());
+        entries->set_prev_log_index(m_log->getLastLogIdx());
+        entries->set_prev_log_term(m_log->getLastLogTerm());
     }
 
 
@@ -592,11 +580,11 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::heartBeat() {
 
 
 m_sylar::Task<AppendEntriesReply> RaftNode::handleHeartBeat(const AppendEntriesArgs& entries) {
-    M_SYLAR_LOG_DEBUG(g_logger) << "节点 " << m_id << " 收到主节点 " << entries.leader_id() << " 的心跳， term: " << m_state.getTerm();
+    M_SYLAR_LOG_DEBUG(g_logger) << "节点 " << m_id << " 收到主节点 " << entries.leader_id() << " 的心跳， term: " << m_state->getTerm();
     AppendEntriesReply reply;
-    reply.set_term(m_state.getTerm());
+    reply.set_term(m_state->getTerm());
     // 更新定时器信息
-    if (entries.term() < m_state.getTerm()) {
+    if (entries.term() < m_state->getTerm()) {
         reply.set_success(false);
         co_return reply;
     }
@@ -604,10 +592,10 @@ m_sylar::Task<AppendEntriesReply> RaftNode::handleHeartBeat(const AppendEntriesA
     // 成为follower并更新定时器信息
     co_await becomeFollower(entries.term());
     m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
-    reply.set_term(m_state.getTerm());
+    reply.set_term(m_state->getTerm());
 
     // 检查日志状态
-    if (!m_log.matchLog(entries.prev_log_index(), entries.prev_log_term())) {       // 日志匹配
+    if (!m_log->matchLog(entries.prev_log_index(), entries.prev_log_term())) {       // 日志匹配
         reply.set_success(false);
         co_return reply;
     }
@@ -619,7 +607,7 @@ m_sylar::Task<AppendEntriesReply> RaftNode::handleHeartBeat(const AppendEntriesA
 
 
 m_sylar::Task<bool> RaftNode::becomeFollower(uint64_t term) {
-    if (m_state.getState() == NodeState::State::Follower && term == m_state.getTerm()) {
+    if (m_state->getState() == NodeState::State::Follower && term == m_state->getTerm()) {
         m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
         co_return true;
     }
@@ -629,11 +617,11 @@ m_sylar::Task<bool> RaftNode::becomeFollower(uint64_t term) {
     if (m_election_timer->getIsCanceled()) {
         m_election_timer->restart();
     }
-    co_return co_await m_state.becomeFollower(term);
+    co_return co_await m_state->becomeFollower(term);
 }
 
 m_sylar::Task<bool>  RaftNode::becomeCandidate() {
-    // if (m_state.getState() == NodeState::State::Candidate) {
+    // if (m_state->getState() == NodeState::State::Candidate) {
     //     co_return true;
     // }
 
@@ -643,12 +631,12 @@ m_sylar::Task<bool>  RaftNode::becomeCandidate() {
     if (m_election_timer->getIsCanceled()) {
         m_election_timer->restart();
     }
-    co_return co_await m_state.becomeCandidate();
+    co_return co_await m_state->becomeCandidate();
 
 }
 
 m_sylar::Task<bool>  RaftNode::becomeLeader() {
-    if (m_state.getState() == NodeState::State::Leader) {
+    if (m_state->getState() == NodeState::State::Leader) {
         co_return true;
     }
     // 启动定时器
@@ -659,7 +647,7 @@ m_sylar::Task<bool>  RaftNode::becomeLeader() {
         m_election_timer->cancel();
     }
 
-    bool rt = co_await m_state.becomeLeader();
+    bool rt = co_await m_state->becomeLeader();
     if (!rt) {co_return rt; }
 
     // TODO 发送no - op日志

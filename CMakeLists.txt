@@ -43,7 +43,10 @@ target_link_libraries(KVStorageLib PUBLIC ${LIB_LIB})
 
 
 # 编译链接可执行程序kvRaft
-add_executable(kvRaft src/main.cc)
+add_executable(kvRaft src/main.cc
+        src/rpc/rpcConfig.hpp
+        src/raft/controller.hpp
+        src/raft/tasks.hpp)
 target_link_libraries(kvRaft PRIVATE KVStorageLib)
 
 

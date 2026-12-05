@@ -2,9 +2,11 @@
 #include <cstdint>
 #include <vector>
 #include <coroutine/coro20/task.hpp>
+#include <sylar/basic/sync/lock.hpp>
 
+#include "controller.hpp"
 #include "rpc/rpcManager.hpp"
-#include "log.hpp"          // dfix: NodeLog 定义在 log.hpp；不 include 的话 NodeState/RaftNode 里用不了它
+#include "log.hpp"
 #include "types.pb.h"
 #include "monitor/status_types.hpp"
 #include "state.hpp"
@@ -13,6 +15,7 @@ namespace craft {
 // 节点总控 ----------------------------------------
 class RaftNode : public std::enable_shared_from_this<RaftNode>{
 public:
+    using ptr = std::shared_ptr<RaftNode>;
     RaftNode() = default;
     ~RaftNode() = default;
 
@@ -54,7 +57,6 @@ public:
      * log 处理流程：leader向其他节点发送日志复制请求->leader收到大部分节点的success响应->
      *              leader本地commit日志，推动commitIdx->leader通知其他节点commit当前日志。
      */
-
     /**
      * @brief 作为leader向其他节点发送日志复制请求，如果日志前缀不匹配，会自动复制历史日志，但会拖慢当前日志复制请求速度
      */
@@ -71,8 +73,13 @@ public:
 
 
     // 状态函数
-    [[nodiscard]] NodeState::State getState() const {return m_state.getState();}
+    [[nodiscard]] NodeState::State getState() const {return m_state->getState();}
+    [[nodiscard]] NodeState::ptr getNodeState() const {return m_state;}
     [[nodiscard]] RPC::RPCClient::ptr getClient() const {return m_mgr->getClient();}
+    [[nodiscard]] size_t getNodeCount() const {return m_node_count;}
+    [[nodiscard]] Controller::ptr getController() const {return m_controller;}
+    [[nodiscard]] const NodeLog::ptr getNodeLog() const {return m_log;}
+
 
     // changed: 监控快照（内部持锁），供 src/web/monitor 轮询
     m_sylar::Task<craft::web::NodeView> statusView();
@@ -82,7 +89,7 @@ protected:
     m_sylar::Task<void, m_sylar::TaskBeginExecuter> heartBeat();
     m_sylar::Task<AppendEntriesReply> handleHeartBeat(const AppendEntriesArgs& entry);
 
-protected:
+public:
     m_sylar::Task<bool>  becomeFollower(uint64_t term);
     m_sylar::Task<bool>  becomeCandidate();
     m_sylar::Task<bool>  becomeLeader();
@@ -93,16 +100,16 @@ private:
 
 
     int m_id {-1};                                                              // 节点id
-    NodeState m_state;
-    NodeLog m_log;      // 日志记录
+    NodeState::ptr m_state;
+    NodeLog::ptr m_log;      // 日志记录
     size_t m_node_count {0};                                                    // 总节点数目
     std::atomic<int> m_rpc_state {0};           // -1 错误, 0 未初始化， 1 未开始， 2 已启动， 3 stop
     craft::RPCManager* m_mgr {nullptr};
     std::vector<PeerState> m_peers_state;      // 对端节点状态
 
 
-    // 任务队列
-
+    // 控制器
+    Controller::ptr m_controller = std::make_shared<Controller>(m_mutex);
 
 
     // 定时器设置
