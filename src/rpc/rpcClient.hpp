@@ -142,7 +142,7 @@ public:
                                   const std::string service,   // 服务
                                   const std::string method,    // 方法
                                   std::shared_ptr<std::string> req_bytes,
-                                  std::shared_ptr<std::string> resp_bytes);
+                                  std::shared_ptr<std::string>& resp_bytes);
 
     m_sylar::Task<void> stop();
 

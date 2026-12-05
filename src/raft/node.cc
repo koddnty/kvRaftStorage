@@ -2,6 +2,8 @@
 #include <functional>
 
 #include <random>
+`
+#include "tasks.hpp"
 
 
 namespace craft {
@@ -109,7 +111,6 @@ m_sylar::Task<void> RaftNode::init(craft::RPC::RpcDefine& define, int node_id, c
     m_leader_timer = m_sylar::TimeTask::create(g_leaderHeartBeatTime->getValue(), true,
         [node = shared_from_this()](m_sylar::TimeTask::ptr task) -> m_sylar::Task<void> {
             // TODO 调度心跳处理函数
-            M_SYLAR_LOG_DEBUG(g_logger) << "leader 调度了心跳函数";
             m_sylar::IOManager::getInstance()->schedule(
                 m_sylar::TaskCoro20::create_coro(
                     std::bind(&RaftNode::heartBeat, node)));
@@ -235,57 +236,10 @@ m_sylar::Task<craft::web::NodeView> RaftNode::statusView() {
 
 // 选举函数,选举超时后使用
 m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::startElection() {
-    if (m_rpc_state == 0) {
-        M_SYLAR_LOG_ERROR(g_logger) << "bad raft node state: not started";
-        co_return;
-    }
-
-
-    // 加锁
-    m_sylar::CoUniqueLock w_lock(m_mutex);
-    co_await w_lock.lock();
-    // 成为candidatte
-    co_await becomeCandidate();
-    // 装配请求
-    auto req_bytes = std::make_shared<std::string>();
-    craft::RequestVoteArgs req_vote;
-    req_vote.set_term(m_state->getTerm());                      // 任期
-    req_vote.set_candidate_id(m_state->getId());                 // 节点id
-    req_vote.set_last_log_index(m_log->getLastLogIdx());
-    req_vote.set_last_log_term(m_log->getLastLogTerm());
-    *req_bytes = req_vote.SerializeAsString();
-
-
-
-    w_lock.unlock();
-
-    // 轮训所有节点, 发送成为leader的请求.
-    auto resp_bytes = std::make_shared<std::string>();
-    // TODO 改为并行发送请求
-    for (int i = 0; i < m_node_count; i++) {
-        if (i == m_id) {continue; }
-
-        RPC::CallState st = co_await m_mgr->getClient()->call(i, "craft", "requestVote", req_bytes, resp_bytes);
-        if (st != RPC::CallState::SUCCESS) {
-            M_SYLAR_LOG_DEBUG(g_logger) << "failed to request vote to node {" << i << "}";
-            continue;
-        }
-
-        // resp 解析
-        co_await w_lock.lock();
-        RequestVoteReply reply;
-        reply.ParseFromString(*resp_bytes);
-
-
-        // 停止检查
-        if (m_state->getVoteCount() * 2 > m_state->getNodeCount()) {
-            co_await becomeLeader();
-            break;
-        }
-        w_lock.unlock();
-    }
-    w_lock.unlock();
-    // 同步状态信息
+    ElectionContext::ptr election = std::make_shared<ElectionContext>(shared_from_this());
+    std::shared_ptr<std::string> m_req = std::make_shared<std::string>();
+    std::shared_ptr<std::string> m_resp = std::make_shared<std::string>();
+    co_await election->run(m_req, m_resp);
     co_return;
 }
 
@@ -309,7 +263,7 @@ m_sylar::Task<void> RaftNode::handleRequestVote
                                                     req_vote.last_log_index(), req_vote.last_log_term());
         }
         reply.set_vote_granted(vote_granted == NodeState::VoteState::SUCCESS);
-        reply.set_term(req_vote.term());
+        reply.set_term(m_state->getTerm());
 
         if (vote_granted == NodeState::VoteState::SUCCESS) {
             // 定时器改变
@@ -555,6 +509,7 @@ m_sylar::Task<void> RaftNode::handleAppendEntries
 
 m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::heartBeat() {
     // 心跳构造
+
     std::shared_ptr<AppendEntriesArgs> entries = std::make_shared<AppendEntriesArgs>();
 
     {
@@ -564,6 +519,7 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNode::heartBeat() {
         if (m_state->getState() != NodeState::State::Leader) {
             co_return;
         }
+        M_SYLAR_LOG_DEBUG(g_logger) << "leader 调度了心跳函数";
 
         entries->set_term(m_state->getTerm());
         entries->set_leader_commit(m_log->getCommitIndex());

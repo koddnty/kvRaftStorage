@@ -228,7 +228,7 @@ m_sylar::Task<CallState> RPCClient::call(int node_id,
                                          const std::string service,   // 服务
                                          const std::string method,    // 方法
                                          std::shared_ptr<std::string> req_bytes,
-                                         std::shared_ptr<std::string> resp_bytes) {
+                                         std::shared_ptr<std::string>& resp_bytes) {
     if (m_state != State::READY) {co_return CallState::FAILED; }
     if (node_id < 0 || static_cast<size_t>(node_id) >= m_infos.size()
                     || static_cast<size_t>(node_id) >= m_sessions.size()
@@ -237,6 +237,7 @@ m_sylar::Task<CallState> RPCClient::call(int node_id,
                                    << ", 配置里的对端数 = " << peerCount();
         co_return CallState::UNK_NODE;
     }
+    if (!resp_bytes) { resp_bytes = std::make_shared<std::string>(); }
 
     SessionInfo& info = *m_infos[node_id];
 
@@ -255,8 +256,10 @@ m_sylar::Task<CallState> RPCClient::call(int node_id,
         co_return CallState::RETRY;
     }
 
+    // changed: resp_bytes 是调用方的出参引用，绝不能 move —— move 会把调用方的 shared_ptr 置空，
+    //          回包写进临时拷贝后随栈销毁，调用方永远拿到空数据。
     m_sylar::IOState st =  co_await session->call(service, method, std::move(req_bytes),
-                                              std::move(resp_bytes));
+                                              resp_bytes);
     if (st == m_sylar::IOState::TIMEOUT) {
 
         const int n = info.consecutive_timeouts.fetch_add(1) + 1;

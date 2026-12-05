@@ -13,7 +13,7 @@
 namespace craft {
 
 // 节点总控 ----------------------------------------
-class RaftNode : public std::enable_shared_from_this<RaftNode>{
+class RaftNode : public std::enable_shared_from_this<RaftNode> {
 public:
     using ptr = std::shared_ptr<RaftNode>;
     RaftNode() = default;
@@ -37,7 +37,7 @@ public:
      * @brief 初始化节点数据,初始化节点选举定时器和leader定时器,初始化rpc方法
      */
     m_sylar::Task<void> init(craft::RPC::RpcDefine& define, int node_id, const std::string& log_path);
-    void start();       // 启动rpc(若未启动则无法完成其他通信依赖操作)
+    void start();               // 启动rpc(若未启动则无法完成其他通信依赖操作)
     m_sylar::Task<void> stop();
 
     // 添加操作

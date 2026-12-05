@@ -45,7 +45,7 @@ public:
      * @param resp 响应队列,索引为节点id
      * @return 成功响应节点id
      */
-    m_sylar::Task<void, m_sylar::TaskBeginExecuter> run(std::shared_ptr<std::string> req, std::shared_ptr<std::string> resp);          // 执行
+    m_sylar::Task<void> run(std::shared_ptr<std::string> req, std::shared_ptr<std::string> resp);          // 执行
     m_sylar::Task<std::vector<uint64_t>> call(const std::string service, const std::string method,
                             std::shared_ptr<std::string> req, std::vector<std::shared_ptr<std::string>>& resp);          // 发送rpc请求，接收后检查状态并继续task
     m_sylar::Task<std::vector<uint64_t>> call(const std::string service, const std::string method,
@@ -53,6 +53,7 @@ public:
 
 
     [[nodiscard]] bool getValid() {return m_valid; }
+
 
 private:
     bool m_valid = true;
@@ -65,6 +66,7 @@ private:
 // 具体操作
 class ElectionContext : public TaskContext {
 public:
+    ElectionContext(const std::shared_ptr<RaftNode>& node) : TaskContext(node) {} ;
     bool storeState(std::shared_ptr<RaftNode> node) override;                 // 状态数据自组装函数
     State checkState(std::shared_ptr<RaftNode> node) override;           // 状态数据检查函数
 

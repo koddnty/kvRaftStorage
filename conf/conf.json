@@ -32,7 +32,7 @@
         },
         {
             "name" : "craft",
-            "level" : "INFO",
+            "level" : "DEBUG",
             "appenders" : [
                 {
                     "type" : "StdoutLogAppender",

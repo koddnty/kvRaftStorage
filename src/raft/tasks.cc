@@ -13,7 +13,7 @@ m_sylar::Task<void> TaskContext::complete(std::shared_ptr<RaftNode> node, State 
 }
 
 
-m_sylar::Task<void, m_sylar::TaskBeginExecuter> TaskContext::run(std::shared_ptr<std::string> req,std::shared_ptr<std::string> resp) {
+m_sylar::Task<void> TaskContext::run(std::shared_ptr<std::string> req, std::shared_ptr<std::string> resp) {
     co_await m_node->getController()->acquire();
     m_valid = true;
     try {
@@ -47,6 +47,9 @@ m_sylar::Task<std::vector<uint64_t>> TaskContext::call(const std::string service
     // 执行IO操作 TODO升级为并发请求
     std::vector<uint64_t> result;
     resp.resize(m_node->getNodeCount());
+    for (auto& r : resp) {
+        if (!r) { r = std::make_shared<std::string>(); }    // ← 出参必须先分配
+    }
     for (auto node_id : peers) {
         if (m_node->getNodeState()->getId() == node_id) {
             result.push_back(node_id);
@@ -122,22 +125,24 @@ m_sylar::Task<void> ElectionContext::task(RaftNode::ptr node, std::shared_ptr<st
     if (!getValid()) {co_return; }
     for (auto id : successed) {
         auto reply = RawToFormate<RequestVoteReply>(resp_bytes[id]);
-        if (reply.vote_granted() == true) {
-            if (node->getNodeState()->gainVote(id, reply.term()) == NodeState::VoteState::SUCCESS) {
-                // 从i中获得了一个投票
-                M_SYLAR_LOG_DEBUG(g_logger) << "从节点 " << id << " 中获得一个投票，当前状态：term "
-                    << node->getNodeState()->getTerm()
-                    << " votes: " << node->getNodeState()->getVoteCount() << "/" << node->getNodeState()->getNodeCount();
-
-            }
-            else {
-                M_SYLAR_LOG_INFO(g_logger) << "未能从节点 " << id << " 中获得投票";
-                if (node->getNodeState()->getTerm() < reply.term()) {
-                    M_SYLAR_LOG_DEBUG(g_logger) << "对方此时term较大，终止选举，回退为follower";
-                    co_await node->becomeFollower(reply.term());
-                    co_return;
-                }
-            }
+        if (node->getNodeState()->getTerm() < reply.term()) {
+            M_SYLAR_LOG_INFO(g_logger) << "节点 " << id << " 的 term(" << reply.term()
+                                       << ") 更高，终止选举并回退为 follower";
+            co_await node->becomeFollower(reply.term());
+            co_return;
+        }
+        if (reply.vote_granted() != true) {
+            M_SYLAR_LOG_DEBUG(g_logger) << "节点 " << id << " 拒绝了投票 (term=" << reply.term() << ")";
+            continue;
+        }
+        if (node->getNodeState()->gainVote(id, reply.term()) == NodeState::VoteState::SUCCESS) {
+            // 从i中获得了一个投票
+            M_SYLAR_LOG_DEBUG(g_logger) << "从节点 " << id << " 中获得一个投票，当前状态：term "
+                << node->getNodeState()->getTerm()
+                << " votes: " << node->getNodeState()->getVoteCount() << "/" << node->getNodeState()->getNodeCount();
+        }
+        else {
+            M_SYLAR_LOG_INFO(g_logger) << "未能从节点 " << id << " 中获得投票";
         }
     }
 
