@@ -62,9 +62,18 @@ public:
     // changed: 监控快照（内部持锁），供 src/web/monitor 轮询
     m_sylar::Task<craft::web::NodeView> statusView();
 
+    // 选举时间状态统一放 core，外壳只读取/刷新
+    [[nodiscard]] bool electionTimeout(uint64_t now) const {
+        return now - m_recent_leader_heart.load(std::memory_order_relaxed) > m_election_interval_time;
+    }
+    void renewElectionDeadline(uint64_t now, uint64_t interval_ms) {
+        m_recent_leader_heart.store(now, std::memory_order_relaxed);
+        m_election_interval_time = interval_ms;
+    }
+    m_sylar::Task<uint64_t> lastLogIdx();        // 锁内取最后一条日志索引
+
 protected:
     // 心跳处理，由appendEntries路由到此
-    m_sylar::Task<void, m_sylar::TaskBeginExecuter> heartBeat();
     m_sylar::Task<AppendEntriesReply> handleHeartBeat(const AppendEntriesArgs& entry);
 
 public:
@@ -89,12 +98,12 @@ private:
     // 控制器
     Controller::ptr m_controller = std::make_shared<Controller>(m_mutex);
 
-
-    // 定时器设置
+    // 选举时间状态（外壳通过 electionTimeout / renewElectionDeadline 访问）
     uint64_t m_election_interval_time {0};
-    m_sylar::TimeTask::ptr m_election_timer {nullptr};      // 选举定时器
-    m_sylar::TimeTask::ptr m_leader_timer {nullptr};        // 成为leader后的周期定时器
     std::atomic<uint64_t> m_recent_leader_heart {0};
+
+
+
 };
 
 

@@ -102,6 +102,9 @@ ElectionTask::TaskState ElectionTask::checkState(std::shared_ptr<RaftNodeCore> n
 
 m_sylar::Task<void> ElectionTask::task(RaftNodeCore::ptr node, std::shared_ptr<std::string> req, std::shared_ptr<std::string> resp) {
     // 成为candidatte
+    if (node->getState() == NodeState::State::Leader) { 
+        co_return;
+    }
     co_await node->becomeCandidate();
     // 装配请求
     auto req_bytes = std::make_shared<std::string>();

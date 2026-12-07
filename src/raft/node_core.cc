@@ -9,25 +9,6 @@ namespace craft {
 
 static auto g_logger = M_SYLAR_LOG_NAME("craft");
 
-static inline m_sylar::ConfigVar<size_t>::ptr g_followerElectionTimeMin =
-    m_sylar::ConfigManager::LookUp<size_t>
-    ("kRaftTimer.followerElectionTimeMin", 400, kRpcConfId,
-                                           "最短选举超时定时器时间ms");
-static inline m_sylar::ConfigVar<size_t>::ptr g_followerElectionTimeMax =
-    m_sylar::ConfigManager::LookUp<size_t>
-    ("kRaftTimer.followerElectionTimeMax", 650, kRpcConfId,
-                                           "最长选举超时定时器时间ms");
-static inline m_sylar::ConfigVar<size_t>::ptr g_leaderHeartBeatTime =
-    m_sylar::ConfigManager::LookUp<size_t>
-    ("kRaftTimer.leaderHeartBeatTime", 150, kRpcConfId,
-                                           "leader心跳循环时间ms");
-
-static uint64_t getRandFollowerElectionTimeMs() {
-    static std::mt19937 m_rng(std::random_device{}());
-    static std::uniform_int_distribution<uint64_t> m_election_dist(g_followerElectionTimeMin->getValue(),
-                                                                   g_followerElectionTimeMax->getValue());
-    return m_election_dist(m_rng);
-}
 
 
 static std::ostream& operator<< (std::ostream& os, const AppendEntriesArgs& entries) {
@@ -80,45 +61,7 @@ m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, int node_i
         co_return;
     }
 
-    // 初始化定时器
-    // 配置节点定时器时间
-    m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
-    m_election_interval_time = getRandFollowerElectionTimeMs();
-    // 选举定时器配置
-    if (m_election_timer != nullptr) { m_election_timer->cancel(); m_election_timer = nullptr; }
-    m_election_timer = m_sylar::TimeTask::create(m_election_interval_time, true,
-        [node = shared_from_this()](m_sylar::TimeTask::ptr task) -> m_sylar::Task<void> {
-            // 检查leader心跳
-            uint64_t curr_time = m_sylar::GetCurrentTime_ms();
-            if (node->getState() == NodeState::State::Leader) {
-                M_SYLAR_LOG_DEBUG(g_logger) << "当前节点是leader却在尝试发送选举请求";
-                co_return;
-            }
-            if (curr_time - node->m_recent_leader_heart > node->m_election_interval_time) {
-                // 选举定时器超时， 调度选举处理函数
-                m_sylar::IOManager::getInstance()->schedule(m_sylar::TaskCoro20::create_coro(
-                    std::bind(&RaftNodeCore::startElection, node)));
-            }
-            co_return;
-        }
-    );
-    m_sylar::TimeManager::getInstance()->addTimer(m_election_timer);
 
-    // leader心跳定时器配置
-    if (m_leader_timer != nullptr) { m_leader_timer->cancel(); m_leader_timer = nullptr; }
-    m_leader_timer = m_sylar::TimeTask::create(g_leaderHeartBeatTime->getValue(), true,
-        [node = shared_from_this()](m_sylar::TimeTask::ptr task) -> m_sylar::Task<void> {
-            // TODO 调度心跳处理函数
-            m_sylar::IOManager::getInstance()->schedule(
-                m_sylar::TaskCoro20::create_coro(
-                    std::bind(&RaftNodeCore::heartBeat, node)));
-            co_return;
-        }
-    );
-
-
-    // leader 定时器必须注册到 TimeManager，否则 restart()/创建后永远不会触发（心跳发不出去）
-    m_sylar::TimeManager::getInstance()->addTimer(m_leader_timer);
 
     // 路由注册
     // 投票请求
@@ -159,6 +102,13 @@ m_sylar::Task<void> RaftNodeCore::stop() {
 }
 
 
+
+m_sylar::Task<uint64_t> RaftNodeCore::lastLogIdx() {
+    if (m_rpc_state.load() != 2) { co_return 0; }
+    m_sylar::CoUniqueLock w_lock(m_mutex);
+    co_await w_lock.lock();
+    co_return m_log->getLastLogIdx();
+}
 
 // 监控快照：持锁读取，供 src/web/monitor 轮询（GET /status）
 m_sylar::Task<craft::web::NodeView> RaftNodeCore::statusView() {
@@ -213,7 +163,6 @@ m_sylar::Task<uint64_t> RaftNodeCore::appendLog(const std::string& cmd) {
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
 
-    m_mutex.lock();
     entry.set_term(getNodeState()->getTerm());
     entry.set_command(cmd);
     getNodeLog()->appendLog(entry);
@@ -331,30 +280,6 @@ m_sylar::Task<void> RaftNodeCore::handleAppendEntries
     co_return;
 }
 
-m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeCore::heartBeat() {
-    // 心跳构造
-
-    std::shared_ptr<AppendEntriesArgs> entries = std::make_shared<AppendEntriesArgs>();
-
-    {
-        m_sylar::CoUniqueLock w_lock(m_mutex);
-        co_await w_lock.lock();
-        // 状态检查
-        if (m_state->getState() != NodeState::State::Leader) {
-            co_return;
-        }
-        M_SYLAR_LOG_DEBUG(g_logger) << "leader 调度了心跳函数";
-
-        entries->set_term(m_state->getTerm());
-        entries->set_leader_commit(m_log->getCommitIndex());
-        entries->set_leader_id(m_id);
-        entries->set_prev_log_index(m_log->getLastLogIdx());
-        entries->set_prev_log_term(m_log->getLastLogTerm());
-    }
-
-    m_sylar::IOManager::getInstance()->schedule(
-            m_sylar::TaskCoro20::create_coro(std::bind(&RaftNodeCore::appendDetectEntries, this)));
-}
 
 m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntriesArgs& entries) {
     M_SYLAR_LOG_DEBUG(g_logger) << "节点 " << m_id << " 收到主节点 " << entries.leader_id() << " 的心跳， term: " << m_state->getTerm();
@@ -388,12 +313,7 @@ m_sylar::Task<bool> RaftNodeCore::becomeFollower(uint64_t term) {
         m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
         co_return true;
     }
-    if (!m_leader_timer->getIsCanceled()) {
-        m_leader_timer->cancel();
-    }
-    if (m_election_timer->getIsCanceled()) {
-        m_election_timer->restart();
-    }
+    // 定时器由外壳按角色自行判断，core 只维护时间状态
     co_return co_await m_state->becomeFollower(term);
 }
 
@@ -402,12 +322,7 @@ m_sylar::Task<bool>  RaftNodeCore::becomeCandidate() {
     //     co_return true;
     // }
 
-    if (!m_leader_timer->getIsCanceled()) {
-        m_leader_timer->cancel();
-    }
-    if (m_election_timer->getIsCanceled()) {
-        m_election_timer->restart();
-    }
+    m_recent_leader_heart = m_sylar::GetCurrentTime_ms();   // 本轮选举已开始，重置截止时间
     co_return co_await m_state->becomeCandidate();
 
 }
@@ -416,14 +331,6 @@ m_sylar::Task<bool>  RaftNodeCore::becomeLeader() {
     if (m_state->getState() == NodeState::State::Leader) {
         co_return true;
     }
-    // 启动定时器
-    if (m_leader_timer->getIsCanceled()) {
-        m_leader_timer->restart();
-    }
-    if (!m_election_timer->getIsCanceled()) {
-        m_election_timer->cancel();
-    }
-
     bool rt = co_await m_state->becomeLeader();
     if (!rt) {co_return rt; }
 
