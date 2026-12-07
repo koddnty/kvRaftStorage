@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 project(KVRaftStorage)
-
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_FLAGS "$ENV{CXXFLAGS} -rdynamic -g -fPIC -ggdb -std=c++20 -Wall -Wno-deprecated  -Wno-unused-function -Wno-builtin-macro-redefined -Wno-deprecated-declarations")
 
 link_directories(/usr/local/lib)
@@ -46,7 +46,9 @@ target_link_libraries(KVStorageLib PUBLIC ${LIB_LIB})
 add_executable(kvRaft src/main.cc
         src/rpc/rpcConfig.hpp
         src/raft/controller.hpp
-        src/raft/tasks.hpp)
+        src/raft/tasks.hpp
+        src/raft/node.cc
+        src/raft/node.hpp)
 target_link_libraries(kvRaft PRIVATE KVStorageLib)
 
 

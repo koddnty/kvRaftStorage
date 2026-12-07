@@ -13,14 +13,14 @@
 #include "tools/argParser.hpp"
 #include "rpc/rpcConfig.hpp"
 #include "definations.hpp"
-#include  "raft/node.hpp"
+#include  "raft/node_core.hpp"
 #include "monitor/monitor.hpp"
 using namespace craft;
 static auto g_logger = M_SYLAR_LOG_NAME("craft");
 
 
 volatile sig_atomic_t keep_running = 1;
-static std::shared_ptr<RaftNode> node = std::make_shared<RaftNode>();       // 当前raft节点
+static std::shared_ptr<RaftNodeCore> node = std::make_shared<RaftNodeCore>();       // 当前raft节点
 
 
 
@@ -33,7 +33,7 @@ void handle_signal(int sig) {
 
 // 节点初始化函数 ----------------------------------------
 m_sylar::Task<void, m_sylar::TaskBeginExecuter> initRaftNode
-        (std::shared_ptr<RaftNode> node, RPC::RpcDefine def, int node_id) {
+        (std::shared_ptr<RaftNodeCore> node, RPC::RpcDefine def, int node_id) {
     co_await node->init(def, node_id, "/home/koddnty/user/projects/KVraft/logs/");
     node->start();
 
@@ -44,7 +44,7 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> initRaftNode
 
 
 m_sylar::Task<void> push() {
-    if (RaftNode::RespCode::SUCCESS !=  co_await node->push("hhh")) {
+    if (RaftNodeCore::RespCode::SUCCESS !=  co_await node->push("hhh")) {
         M_SYLAR_LOG_INFO(g_logger) << " push log failed";
         co_return;
     }

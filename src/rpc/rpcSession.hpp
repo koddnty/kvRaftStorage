@@ -4,7 +4,7 @@
 #include <server/common/session.hpp>
 #include <sylar/coroutine/corobase.h>
 #include <sylar/basic/socket.h>
-#include <sylar/basic/lock.hpp>
+#include <sylar/basic/sync/lock.hpp>
 #include "payload.pb.h"
 #include "frame.hpp"
 #include "parser.hpp"
