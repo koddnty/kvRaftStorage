@@ -167,7 +167,7 @@ AppendEntriesTask::AppendEntriesTask(const std::shared_ptr<RaftNodeCore>& node, 
     for (int i = 0; i < m_targets.size(); i++) {
         m_targets[i] = i;
     }
-    m_result.resize(node->getNodeCount(), State::Invalid);
+    m_peer_state.assign(node->getNodeCount(), PeerState::Pending);
 }
 
 bool AppendEntriesTask::storeState(std::shared_ptr<RaftNodeCore> node) {
@@ -185,138 +185,149 @@ CraftTask::TaskState AppendEntriesTask::checkState(std::shared_ptr<RaftNodeCore>
 }
 
 m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
-                                            std::shared_ptr<std::string> req, std::shared_ptr<std::string> resp) {
-    std::shared_ptr<AppendEntriesArgs> entries = std::make_shared<AppendEntriesArgs>();
-    // if (node_id == m_id) {
-    //     m_code = RaftNode::RespCode::SUCCESS;
-    //     co_return;
-    // }
-    if (m_begin > node->getNodeLog()->getLastLogIdx()) {
-        M_SYLAR_LOG_ERROR(g_logger) << "尝试复制不存在的日志，索引为: " << m_begin << "  当前最新索引: " << node->getNodeLog()->getLastLogIdx();
-        setResult(State::NoLog);
+                                            std::shared_ptr<std::string> req,
+                                            std::shared_ptr<std::string> resp) {
+    const uint64_t last_log = node->getNodeLog()->getLastLogIdx();
+
+    if (m_begin > last_log) {
+        M_SYLAR_LOG_ERROR(g_logger) << "尝试复制不存在的日志，索引为: " << m_begin
+                                    << "  当前最新索引: " << last_log;
+        m_code = State::NoLog;
         co_return;
     }
     if (node->getState() != NodeState::State::Leader) {
-        setResult(State::BadState);
+        m_code = State::BadState;
+        co_return;
+    }
+    if (m_count > 0 && m_begin == 0) {          // 0 是哨兵，不能作为复制起点
+        m_code = State::NoLog;
         co_return;
     }
 
+    const uint64_t last = (m_count > 0) ? (m_begin + m_count - 1) : m_begin;
+    if (last > last_log) { m_code = State::NoLog; co_return; }
 
+    const size_t n = node->getNodeCount();
+    const int self = node->getId();
 
-    entries->set_leader_id(node->getId());
-    entries->set_term(node->getNodeState()->getTerm());
-    entries->set_leader_commit(node->getNodeLog()->getCommitIndex());
-    entries->set_prev_log_index(m_begin - 1);
+    // 每个节点的 nextIndex：初始 = begin；自己视为已追平
+    m_next.assign(n, m_begin);
+    if (self >= 0 && static_cast<size_t>(self) < n) { m_next[self] = last + 1; }
 
-    const uint64_t prev = (m_begin == 0) ? 0 : m_begin - 1;
-    entries->set_prev_log_index(prev);
-    if (prev == 0) {
-        entries->set_prev_log_term(0);              // 索引 0 是哨兵，term 恒为 0
-    }
-    else {
-        auto log_term = node->getNodeLog()->getTermAt(prev);
-        if (log_term.has_value()) {
-            entries->set_prev_log_term(*log_term);
-        }
-        else {
-            M_SYLAR_LOG_ERROR(g_logger) << "访问不存在的log，索引: " << prev;
-        }
+    // 心跳（count == 0）：一轮空包，不回退
+    if (m_count == 0) {
+        m_batch = m_targets;
+        if (!co_await sendBatch(node, m_begin, m_begin, /*withEntries=*/false)) { co_return; }
+        m_code = State::Success;
+        co_return;
     }
 
-    // 添加日志到请求
-    for (uint64_t i = 0; i < m_count; i++) {
-        if (m_begin + i != 0) {
-            LogEntry* new_entry = entries->add_entries();
-            try {
-                new_entry->CopyFrom(node->getNodeLog()->getEntriesFrom(m_begin, m_count).back());
-            } catch (const std::exception& e) {
-                M_SYLAR_LOG_ERROR(g_logger) << e.what();
+    // 复制：按 per-peer nextIndex 分组发送，失败的回退一格后重发
+    while (true) {
+        uint64_t from = 0;
+        bool any = false;
+        for (auto id : m_targets) {
+            if (m_next[id] == 0 || m_next[id] > last) { continue; }
+            if (!any || m_next[id] < from) { from = m_next[id]; any = true; }
+        }
+        if (!any) { break; }                     // 都追平或都放弃
+
+        m_batch.clear();
+        for (auto id : m_targets) { if (m_next[id] == from) { m_batch.push_back(id); } }
+
+        if (!co_await sendBatch(node, from, last, /*withEntries=*/true)) { co_return; }
+    }
+
+    // 多数派：自己 + 已追平到 last 的节点
+    int ok = 1;
+    for (auto id : m_targets) { if (m_next[id] > last) { ++ok; } }
+
+    if (ok * 2 > static_cast<int>(n)) {
+        const uint64_t term = node->getNodeState()->getTerm();
+        if (node->getState() == NodeState::State::Leader
+            && node->getNodeLog()->getTermAt(last).value_or(0) == term
+            && last > node->getNodeLog()->getCommitIndex()) {
+            if (!node->getNodeLog()->commitLog(last)) {
+                M_SYLAR_LOG_ERROR(g_logger) << "日志提交失败 idx=" << last;
+                m_code = State::CommitFailed;
+                co_return;
             }
+            M_SYLAR_LOG_DEBUG(g_logger) << "leader " << node->getId()
+                                        << " 日志提交至 " << last;
         }
+        m_code = State::Success;
+        co_return;
     }
 
-
-    // 组装entries
-    auto req_bytes = std::make_shared<std::string>();
-    std::vector<std::shared_ptr<std::string>> resp_bytes;
-    *req_bytes = entries->SerializeAsString();
-
-
-    // 发送同步信息
-    // 轮训所有节点, 发送成为leader的请求.
-    // TODO 改为并行发送请求
-    auto successed = co_await call("craft", "appendEntries",
-                                    req_bytes, resp_bytes, m_targets);
-    if (!getValid()) {co_return; }
-
-
-    // resp 解析
-    // 响应处理
-    int append_count = 1;
-    for(auto id : successed) {
-        auto reply = RawToFormate<AppendEntriesReply>(resp_bytes[id]);
-
-        if (reply.term() > node->getNodeState()->getTerm()) {     // 对方term更大
-            // 回退至follower
-            co_await node->becomeFollower(reply.term());
-            setResult(id, State::BadState);
-            break;
-        }
-        else if (!reply.success()) {        // 日志回退
-            // TODO 逐次回退到最近未同步
-            if (m_begin == 0) {                          // 没有更前面的日志可退了
-                setResult(id, State::NoLog);
-            }
-            else {
-                // TODO 需要前向复制更多日志
-                setResult(id, State::Continue);
-            }
-        }
-        else {      // 当前节点同步成功
-            append_count++;
-            setResult(id, State::Success);
-        }
-    }
-
-
-    // 后续提交只有失败会改变result状态为CommitFailed
-    if (append_count * 2 > node->getNodeCount()) {
-        // commit日志
-        if (m_count > 0) {
-            const uint64_t last = m_begin + m_count - 1;      // 本批最后一条
-            const uint64_t term = node->getNodeState()->getTerm();
-
-            if (node->getState() == NodeState::State::Leader
-                && node->getNodeLog()->getTermAt(last).value_or(0) == term
-                && last > node->getNodeLog()->getCommitIndex()) {
-                if (!node->getNodeLog()->commitLog(last)) {
-                    M_SYLAR_LOG_ERROR(g_logger) << "日志提交失败 idx=" << last;
-                    setResult(State::CommitFailed);
-                    co_return;
-                }
-                    M_SYLAR_LOG_DEBUG(g_logger) << "leader " << node->getId()
-                                                << " 日志提交至 " << last;
-                }
-        }
-        setResult(State::Success);
-    }
+    m_code = State::NoLog;                       // 没凑齐多数派（回退已在内部做完）
     co_return;
 }
 
+m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_t from,
+                                                 uint64_t last, bool withEntries) {
+    const uint64_t prev = (from == 0) ? 0 : from - 1;
+
+    AppendEntriesArgs args;
+    args.set_leader_id(node->getId());
+    args.set_term(node->getNodeState()->getTerm());
+    args.set_leader_commit(node->getNodeLog()->getCommitIndex());
+    args.set_prev_log_index(prev);
+    args.set_prev_log_term(prev == 0 ? 0 : node->getNodeLog()->getTermAt(prev).value_or(0));
+
+    if (withEntries && last >= from) {
+        auto entries = node->getNodeLog()->getEntriesFrom(from, static_cast<int32_t>(last - from + 1));
+        for (auto& e : entries) { args.add_entries()->CopyFrom(e); }
+    }
+
+    auto req_bytes = std::make_shared<std::string>(args.SerializeAsString());
+    std::vector<std::shared_ptr<std::string>> resp_bytes;
+
+    auto successed = co_await call("craft", "appendEntries", req_bytes, resp_bytes, m_batch);
+    if (!getValid()) {                 // 放锁期间 term/角色变了
+        m_code = State::Failed;
+        co_return false;
+    }
+
+    // 本批节点先都按"没回包"处理，有回包再覆盖
+    for (auto id : m_batch) {
+        markPeer(id, PeerState::RpcFailed);
+        m_next[id] = 0;
+    }
+
+    for (auto id : successed) {
+        if (static_cast<int>(id) == node->getId()) { continue; }   // call 会把自己也放进结果
+
+        auto reply = RawToFormate<AppendEntriesReply>(resp_bytes[id]);
+
+        if (reply.term() > node->getNodeState()->getTerm()) {
+            markPeer(id, PeerState::HigherTerm);
+            m_next[id] = 0;
+            co_await node->becomeFollower(reply.term());
+            m_code = State::BadState;
+            co_return false;
+        }
+        if (!reply.success()) {
+            markPeer(id, PeerState::Behind);
+            m_next[id] = (from > 1) ? (from - 1) : 0;    // 回退一格；退到底就放弃
+            continue;
+        }
+        markPeer(id, PeerState::Success);
+        m_next[id] = last + 1;                           // 已追平
+    }
+    co_return true;
+}
+
 m_sylar::Task<void> AppendEntriesTask::complete(std::shared_ptr<RaftNodeCore> node, TaskState state, NodeState::ptr curr_state) {
+    m_code = State::Failed;         // 状态在 I/O 期间变了，本轮作废
+    co_return;
 }
 
 void AppendEntriesTask::setTarget(const std::vector<uint64_t>& peers) {
     m_targets = peers;
 }
 
-void AppendEntriesTask::setResult(int i, State st) {
-    if (i < m_result.size() && i != getNode()->getId())
-        m_result[i] = st;
-}
-
-void AppendEntriesTask::setResult(State st) {
-    m_result[getNode()->getId()] = st;
+void AppendEntriesTask::markPeer(uint64_t id, PeerState st) {
+    if (id < m_peer_state.size()) { m_peer_state[id] = st; }
 }
 
 }
