@@ -82,6 +82,14 @@ m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, int node_i
             std::placeholders::_2
     ));
 
+    // 日志状态查询 / 启动时上报
+    RPCManager::GetInstanceWithOutInit()->getServer()->
+        registeRoute("craft", "logState", std::bind(
+            &RaftNodeCore::handleLogState,
+            this,
+            std::placeholders::_1,
+            std::placeholders::_2));
+
     // 其他变量设置
     m_rpc_state = 1;
     co_return;
@@ -103,7 +111,7 @@ m_sylar::Task<void> RaftNodeCore::stop() {
 
 
 
-m_sylar::Task<uint64_t> RaftNodeCore::lastLogIdx() {
+m_sylar::Task<uint64_t> RaftNodeCore::getLastLogIdx() {
     if (m_rpc_state.load() != 2) { co_return 0; }
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
@@ -113,7 +121,7 @@ m_sylar::Task<uint64_t> RaftNodeCore::lastLogIdx() {
 // 监控快照：持锁读取，供 src/web/monitor 轮询（GET /status）
 m_sylar::Task<craft::web::NodeView> RaftNodeCore::statusView() {
     craft::web::NodeView v;
-    // changed: 初始化未完成时不要去读 NodeLog/NodeState（它们可能正在被 m_log->init/m_state->init 改写）
+    // 初始化未完成时不要去读 NodeLog/NodeState（它们可能正在被 m_log->init/m_state->init 改写）
     if (m_rpc_state.load() != 2) {
         v.id = m_id;
         v.role = (m_rpc_state.load() == -1) ? "Error" : "Starting";
@@ -150,7 +158,7 @@ m_sylar::Task<craft::web::NodeView> RaftNodeCore::statusView() {
             craft::web::PeerView p;
             p.id             = static_cast<int>(i);
             p.last_log_index = m_peers_state[i].last_log_index;
-            p.match_index    = m_peers_state[i].last_log_index;   // TODO: 有 match_index 后换成它
+            p.match_index    = m_peers_state[i].match_index;
             p.state = (m_peers_state[i].state == PeerState::State::Ready) ? "Ready" : "Init";
             v.peers.push_back(std::move(p));
         }
@@ -285,6 +293,25 @@ m_sylar::Task<void> RaftNodeCore::handleAppendEntries
     co_return;
 }
 
+uint64_t RaftNodeCore::getPeerNextIndex(int id) const {
+    return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
+           ? m_peers_state[id].next_index : 0;
+}
+uint64_t RaftNodeCore::getPeerMatchIndex(int id) const {
+    return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
+           ? m_peers_state[id].match_index : 0;
+}
+uint64_t RaftNodeCore::getPeerLastLogIndex(int id) const {
+    return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
+           ? m_peers_state[id].last_log_index : 0;
+}
+uint64_t RaftNodeCore::getPeerLastLogTerm(int id) const {
+    return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
+           ? m_peers_state[id].last_log_term : 0;
+}
+
+
+
 
 m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntriesArgs& entries) {
     M_SYLAR_LOG_DEBUG(g_logger) << "节点 " << m_id << " 收到主节点 " << entries.leader_id() << " 的心跳， term: " << m_state->getTerm();
@@ -347,4 +374,54 @@ m_sylar::Task<bool>  RaftNodeCore::becomeLeader() {
     co_return true;
 }
 
+
+// ==================== 日志状态同步 ====================
+
+// 锁内读取本节点日志状态
+static craft::LogState captureLogState(RaftNodeCore* self, int id,
+                                       const NodeLog::ptr& log) {
+    craft::LogState st;
+    st.set_node_id(id);
+    st.set_last_log_index(log->getLastLogIdx());
+    st.set_last_log_term(log->getLastLogTerm());
+    st.set_first_log_index(log->getFirstIdx());
+    st.set_commit_index(log->getCommitIndex());
+    (void)self;
+    return st;
 }
+
+m_sylar::Task<void> RaftNodeCore::handleLogState(std::shared_ptr<RPC::Request> req,
+                                                 RPC::RPCSession::ptr session) {
+    craft::LogState st;
+    {
+        m_sylar::CoUniqueLock w_lock(m_mutex);
+        co_await w_lock.lock();
+        st = captureLogState(this, m_id, m_log);
+    }
+    RPC::Response resp;
+    resp.set_id(req->id());
+    resp.set_code(0);
+    resp.set_data(st.SerializeAsString());
+    co_await session->co_sendRpcMessage(resp);
+    co_return;
+}
+
+m_sylar::Task<void> RaftNodeCore::setPeerLogState(int id, uint64_t last_index,
+                                                     uint64_t last_term) {
+    m_sylar::CoUniqueLock w_lock(m_mutex);
+    co_await w_lock.lock();
+    setPeerProgress(id, last_index, last_term, last_index + 1, 0, PeerState::State::Init);
+    co_return;
+}
+
+void RaftNodeCore::setPeerProgress(int id, uint64_t last_index, uint64_t last_term,
+                                  uint64_t next_index, uint64_t match_index, PeerState::State state) {
+    if (id < 0 || static_cast<size_t>(id) >= m_peers_state.size()) { return; }
+    m_peers_state[id].last_log_index = last_index;
+    m_peers_state[id].last_log_term  = last_term;
+    m_peers_state[id].next_index     = next_index;
+    m_peers_state[id].match_index    = match_index;
+    m_peers_state[id].state          = state;
+}
+
+}   // namespace craft

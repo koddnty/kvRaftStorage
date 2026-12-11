@@ -91,6 +91,12 @@ m_sylar::Task<m_sylar::IOState> RPCSession::co_sendMessage(const Frame& frame) {
                                    << " errno=" << err << "(" << strerror(err) << ")"
                                    << " sent=" << offset << "/" << total_size
                                    << " io=" << ioStateName(rt);
+        // 关键：可能只写出了半个帧（比如只发出 4 字节长度头）。
+        // 如果继续在这个 socket 上写下一帧，对端会在错位的边界上解析
+        // （表现为 "bad frame header" + BADFRAME 流错位）。
+        // 所以一旦发送失败就把连接废掉，后续调用在入口直接失败、走重连。
+        setState(SessionState::ERROR);
+        close();
         co_return rt;
     }
     co_return m_sylar::IOState::SUCCESS;

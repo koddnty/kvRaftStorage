@@ -2,8 +2,12 @@
 
 #include <algorithm>
 
+#include <sylar/basic/log.h>
+
 namespace craft {
 namespace RPC {
+
+static auto g_logger = M_SYLAR_LOG_NAME("craft");
 
 size_t Parser::parse(const std::string& buffer) {
     return parse(buffer.data(), buffer.size());
@@ -81,6 +85,12 @@ bool Parser::parseHeader() {
                          (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
 
     if (len > kMaxPayloadSize()) {
+        // 流错位诊断：把被当成"长度头"的 4 个原始字节打出来，
+        // 如果它们看起来像 ASCII（例如 0x32303030 = "2000"），说明帧边界错位。
+        M_SYLAR_LOG_ERROR(g_logger) << "[rpc] bad frame header: bytes="
+            << static_cast<int>(p[0]) << "," << static_cast<int>(p[1]) << ","
+            << static_cast<int>(p[2]) << "," << static_cast<int>(p[3])
+            << " len=" << len << " max=" << kMaxPayloadSize();
         m_payload_length = 0;
         return false;  // 触发 BADFRAME，避免恶意长度头撑爆内存
     }

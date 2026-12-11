@@ -11,7 +11,7 @@
 #include "state.hpp"
 
 namespace craft {
-
+class AppendEntriesTask;
 // 节点总控 ----------------------------------------
 class RaftNodeCore : public std::enable_shared_from_this<RaftNodeCore> {
 public:
@@ -31,7 +31,7 @@ public:
         Other               // 其他
     };
 
-
+    friend AppendEntriesTask;
 
     // 流程控制，函数没有经过锁保护，请调用时保证
     /**
@@ -49,7 +49,8 @@ public:
     m_sylar::Task<void> handleRequestVote(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);            // 投票给其他人，未在term内投票且对方符合资质
     // log处理
     m_sylar::Task<void> handleAppendEntries(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);            // 投票给其他人，未在term内投票且对方符合资质
-
+    // 日志状态请求处理
+    m_sylar::Task<void> handleLogState(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);
 
     // 状态函数
     [[nodiscard]] NodeState::State getState() const {return m_state->getState();}
@@ -58,12 +59,16 @@ public:
     [[nodiscard]] RPC::RPCServer::ptr getServer() const {return m_mgr->getServer();}
     // 当前 leader（-1 = 未知），供 put/get 转发使用
     [[nodiscard]] int getLeaderId() const {return m_leader_id.load(std::memory_order_acquire);}
-    [[nodiscard]] size_t getNodeCount() const {return m_node_count;}
+    [[nodiscard]] m_sylar::Task<uint64_t> getLastLogIdx();        // 取最后一条日志索引
     [[nodiscard]] Controller::ptr getController() const {return m_controller;}
+
+    m_sylar::Task<void> setPeerLogState(int id, uint64_t last_index, uint64_t last_term);
+
+    [[nodiscard]] size_t getNodeCount() const {return m_node_count;}
     [[nodiscard]] NodeLog::ptr getNodeLog() const {return m_log;}
     [[nodiscard]] int getId() const {return m_id; }
 
-    // changed: 监控快照（内部持锁），供 src/web/monitor 轮询
+    // 节点数据获取
     m_sylar::Task<craft::web::NodeView> statusView();
 
     // 选举时间状态统一放 core，外壳只读取/刷新
@@ -74,11 +79,20 @@ public:
         m_recent_leader_heart.store(now, std::memory_order_relaxed);
         m_election_interval_time = interval_ms;
     }
-    m_sylar::Task<uint64_t> lastLogIdx();        // 锁内取最后一条日志索引
 
 protected:
     // 心跳处理，由appendEntries路由到此
     m_sylar::Task<AppendEntriesReply> handleHeartBeat(const AppendEntriesArgs& entry);
+    // 更新某个 peer 的复制进度（调用方持有 Controller 锁）。
+    // state=Ready 表示已追平 leader，Init 表示还需要补日志。
+    void setPeerProgress(int id, uint64_t last_index, uint64_t last_term,
+                         uint64_t next_index, uint64_t match_index, PeerState::State state);
+
+    // 数据获取, 需要持锁
+    [[nodiscard]] uint64_t getPeerNextIndex(int id) const;
+    [[nodiscard]] uint64_t getPeerMatchIndex(int id) const;
+    [[nodiscard]] uint64_t getPeerLastLogIndex(int id) const;
+    [[nodiscard]] uint64_t getPeerLastLogTerm(int id) const;
 
 public:
     m_sylar::Task<bool>  becomeFollower(uint64_t term);

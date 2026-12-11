@@ -32,6 +32,8 @@ public:
 
 
     m_sylar::Task<void, m_sylar::TaskBeginExecuter> startElection();            // 拉票
+    // 当选后查询所有 peer 的日志状态（主动 RPC，属于外壳职责）
+    m_sylar::Task<void> refreshPeerStates();
     /*
      * log 处理流程：leader向其他节点发送日志复制请求->leader收到大部分节点的success响应->
      *              leader本地commit日志，推动commitIdx->leader通知其他节点commit当前日志。

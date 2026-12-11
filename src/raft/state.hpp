@@ -72,7 +72,10 @@ public:
         Init        // 初始化中
     };
     uint64_t last_log_index = 0;
+    uint64_t last_log_term = 0;   // 对端最后一条日志的任期（用于判断前缀是否一致）
     uint64_t commit_log_index = 0;
+    uint64_t next_index = 0;      // leader 视角：下次给该 peer 发日志的起始索引
+    uint64_t match_index = 0;     // leader 视角：已确认复制到该 peer 的最高索引
     State state {State::Init};
 };
 

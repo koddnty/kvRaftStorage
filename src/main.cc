@@ -96,6 +96,9 @@ int main(int argc, char** argv) {
     // 注册信号处理函数
     signal(SIGINT, handle_signal);   // Ctrl+C
     signal(SIGTERM, handle_signal);  // kill 默认信号
+    // 对端关闭/重置连接时，send() 会触发 SIGPIPE 直接把进程打死（退出码 141）。
+    // 服务端程序必须忽略它，让 send 返回 EPIPE，由 RPC 层当普通错误处理。
+    signal(SIGPIPE, SIG_IGN);
 
     // 配置加载
     int node_id = -1;

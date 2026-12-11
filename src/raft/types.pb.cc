@@ -126,8 +126,25 @@ struct SyncMessageReplyDefaultTypeInternal {
   };
 };
 PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 SyncMessageReplyDefaultTypeInternal _SyncMessageReply_default_instance_;
+PROTOBUF_CONSTEXPR LogState::LogState(
+    ::_pbi::ConstantInitialized): _impl_{
+    /*decltype(_impl_.last_log_index_)*/uint64_t{0u}
+  , /*decltype(_impl_.last_log_term_)*/uint64_t{0u}
+  , /*decltype(_impl_.first_log_index_)*/uint64_t{0u}
+  , /*decltype(_impl_.commit_index_)*/uint64_t{0u}
+  , /*decltype(_impl_.node_id_)*/0
+  , /*decltype(_impl_._cached_size_)*/{}} {}
+struct LogStateDefaultTypeInternal {
+  PROTOBUF_CONSTEXPR LogStateDefaultTypeInternal()
+      : _instance(::_pbi::ConstantInitialized{}) {}
+  ~LogStateDefaultTypeInternal() {}
+  union {
+    LogState _instance;
+  };
+};
+PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORITY1 LogStateDefaultTypeInternal _LogState_default_instance_;
 }  // namespace craft
-static ::_pb::Metadata file_level_metadata_types_2eproto[7];
+static ::_pb::Metadata file_level_metadata_types_2eproto[8];
 static constexpr ::_pb::EnumDescriptor const** file_level_enum_descriptors_types_2eproto = nullptr;
 static constexpr ::_pb::ServiceDescriptor const** file_level_service_descriptors_types_2eproto = nullptr;
 
@@ -195,6 +212,17 @@ const uint32_t TableStruct_types_2eproto::offsets[] PROTOBUF_SECTION_VARIABLE(pr
   PROTOBUF_FIELD_OFFSET(::craft::SyncMessageReply, _impl_.term_),
   PROTOBUF_FIELD_OFFSET(::craft::SyncMessageReply, _impl_.last_log_index_),
   PROTOBUF_FIELD_OFFSET(::craft::SyncMessageReply, _impl_.commit_log_index_),
+  ~0u,  // no _has_bits_
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _internal_metadata_),
+  ~0u,  // no _extensions_
+  ~0u,  // no _oneof_case_
+  ~0u,  // no _weak_field_map_
+  ~0u,  // no _inlined_string_donated_
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _impl_.node_id_),
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _impl_.last_log_index_),
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _impl_.last_log_term_),
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _impl_.first_log_index_),
+  PROTOBUF_FIELD_OFFSET(::craft::LogState, _impl_.commit_index_),
 };
 static const ::_pbi::MigrationSchema schemas[] PROTOBUF_SECTION_VARIABLE(protodesc_cold) = {
   { 0, -1, -1, sizeof(::craft::LogEntry)},
@@ -204,6 +232,7 @@ static const ::_pbi::MigrationSchema schemas[] PROTOBUF_SECTION_VARIABLE(protode
   { 34, -1, -1, sizeof(::craft::AppendEntriesArgs)},
   { 46, -1, -1, sizeof(::craft::AppendEntriesReply)},
   { 54, -1, -1, sizeof(::craft::SyncMessageReply)},
+  { 63, -1, -1, sizeof(::craft::LogState)},
 };
 
 static const ::_pb::Message* const file_default_instances[] = {
@@ -214,6 +243,7 @@ static const ::_pb::Message* const file_default_instances[] = {
   &::craft::_AppendEntriesArgs_default_instance_._instance,
   &::craft::_AppendEntriesReply_default_instance_._instance,
   &::craft::_SyncMessageReply_default_instance_._instance,
+  &::craft::_LogState_default_instance_._instance,
 };
 
 const char descriptor_table_protodef_types_2eproto[] PROTOBUF_SECTION_VARIABLE(protodesc_cold) =
@@ -231,13 +261,16 @@ const char descriptor_table_protodef_types_2eproto[] PROTOBUF_SECTION_VARIABLE(p
   "\"3\n\022AppendEntriesReply\022\014\n\004term\030\001 \001(\004\022\017\n\007"
   "success\030\002 \001(\010\"R\n\020SyncMessageReply\022\014\n\004ter"
   "m\030\001 \001(\004\022\026\n\016last_log_index\030\002 \001(\004\022\030\n\020commi"
-  "t_log_index\030\003 \001(\004b\006proto3"
+  "t_log_index\030\003 \001(\004\"y\n\010LogState\022\017\n\007node_id"
+  "\030\001 \001(\005\022\026\n\016last_log_index\030\002 \001(\004\022\025\n\rlast_l"
+  "og_term\030\003 \001(\004\022\027\n\017first_log_index\030\004 \001(\004\022\024"
+  "\n\014commit_index\030\005 \001(\004b\006proto3"
   ;
 static ::_pbi::once_flag descriptor_table_types_2eproto_once;
 const ::_pbi::DescriptorTable descriptor_table_types_2eproto = {
-    false, false, 585, descriptor_table_protodef_types_2eproto,
+    false, false, 708, descriptor_table_protodef_types_2eproto,
     "types.proto",
-    &descriptor_table_types_2eproto_once, nullptr, 0, 7,
+    &descriptor_table_types_2eproto_once, nullptr, 0, 8,
     schemas, file_default_instances, TableStruct_types_2eproto::offsets,
     file_level_metadata_types_2eproto, file_level_enum_descriptors_types_2eproto,
     file_level_service_descriptors_types_2eproto,
@@ -1919,6 +1952,289 @@ void SyncMessageReply::InternalSwap(SyncMessageReply* other) {
       file_level_metadata_types_2eproto[6]);
 }
 
+// ===================================================================
+
+class LogState::_Internal {
+ public:
+};
+
+LogState::LogState(::PROTOBUF_NAMESPACE_ID::Arena* arena,
+                         bool is_message_owned)
+  : ::PROTOBUF_NAMESPACE_ID::Message(arena, is_message_owned) {
+  SharedCtor(arena, is_message_owned);
+  // @@protoc_insertion_point(arena_constructor:craft.LogState)
+}
+LogState::LogState(const LogState& from)
+  : ::PROTOBUF_NAMESPACE_ID::Message() {
+  LogState* const _this = this; (void)_this;
+  new (&_impl_) Impl_{
+      decltype(_impl_.last_log_index_){}
+    , decltype(_impl_.last_log_term_){}
+    , decltype(_impl_.first_log_index_){}
+    , decltype(_impl_.commit_index_){}
+    , decltype(_impl_.node_id_){}
+    , /*decltype(_impl_._cached_size_)*/{}};
+
+  _internal_metadata_.MergeFrom<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(from._internal_metadata_);
+  ::memcpy(&_impl_.last_log_index_, &from._impl_.last_log_index_,
+    static_cast<size_t>(reinterpret_cast<char*>(&_impl_.node_id_) -
+    reinterpret_cast<char*>(&_impl_.last_log_index_)) + sizeof(_impl_.node_id_));
+  // @@protoc_insertion_point(copy_constructor:craft.LogState)
+}
+
+inline void LogState::SharedCtor(
+    ::_pb::Arena* arena, bool is_message_owned) {
+  (void)arena;
+  (void)is_message_owned;
+  new (&_impl_) Impl_{
+      decltype(_impl_.last_log_index_){uint64_t{0u}}
+    , decltype(_impl_.last_log_term_){uint64_t{0u}}
+    , decltype(_impl_.first_log_index_){uint64_t{0u}}
+    , decltype(_impl_.commit_index_){uint64_t{0u}}
+    , decltype(_impl_.node_id_){0}
+    , /*decltype(_impl_._cached_size_)*/{}
+  };
+}
+
+LogState::~LogState() {
+  // @@protoc_insertion_point(destructor:craft.LogState)
+  if (auto *arena = _internal_metadata_.DeleteReturnArena<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>()) {
+  (void)arena;
+    return;
+  }
+  SharedDtor();
+}
+
+inline void LogState::SharedDtor() {
+  GOOGLE_DCHECK(GetArenaForAllocation() == nullptr);
+}
+
+void LogState::SetCachedSize(int size) const {
+  _impl_._cached_size_.Set(size);
+}
+
+void LogState::Clear() {
+// @@protoc_insertion_point(message_clear_start:craft.LogState)
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  ::memset(&_impl_.last_log_index_, 0, static_cast<size_t>(
+      reinterpret_cast<char*>(&_impl_.node_id_) -
+      reinterpret_cast<char*>(&_impl_.last_log_index_)) + sizeof(_impl_.node_id_));
+  _internal_metadata_.Clear<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>();
+}
+
+const char* LogState::_InternalParse(const char* ptr, ::_pbi::ParseContext* ctx) {
+#define CHK_(x) if (PROTOBUF_PREDICT_FALSE(!(x))) goto failure
+  while (!ctx->Done(&ptr)) {
+    uint32_t tag;
+    ptr = ::_pbi::ReadTag(ptr, &tag);
+    switch (tag >> 3) {
+      // int32 node_id = 1;
+      case 1:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 8)) {
+          _impl_.node_id_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint32(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 last_log_index = 2;
+      case 2:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 16)) {
+          _impl_.last_log_index_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 last_log_term = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.last_log_term_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 first_log_index = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _impl_.first_log_index_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 commit_index = 5;
+      case 5:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 40)) {
+          _impl_.commit_index_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      default:
+        goto handle_unusual;
+    }  // switch
+  handle_unusual:
+    if ((tag == 0) || ((tag & 7) == 4)) {
+      CHK_(ptr);
+      ctx->SetLastTag(tag);
+      goto message_done;
+    }
+    ptr = UnknownFieldParse(
+        tag,
+        _internal_metadata_.mutable_unknown_fields<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(),
+        ptr, ctx);
+    CHK_(ptr != nullptr);
+  }  // while
+message_done:
+  return ptr;
+failure:
+  ptr = nullptr;
+  goto message_done;
+#undef CHK_
+}
+
+uint8_t* LogState::_InternalSerialize(
+    uint8_t* target, ::PROTOBUF_NAMESPACE_ID::io::EpsCopyOutputStream* stream) const {
+  // @@protoc_insertion_point(serialize_to_array_start:craft.LogState)
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  // int32 node_id = 1;
+  if (this->_internal_node_id() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteInt32ToArray(1, this->_internal_node_id(), target);
+  }
+
+  // uint64 last_log_index = 2;
+  if (this->_internal_last_log_index() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(2, this->_internal_last_log_index(), target);
+  }
+
+  // uint64 last_log_term = 3;
+  if (this->_internal_last_log_term() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(3, this->_internal_last_log_term(), target);
+  }
+
+  // uint64 first_log_index = 4;
+  if (this->_internal_first_log_index() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(4, this->_internal_first_log_index(), target);
+  }
+
+  // uint64 commit_index = 5;
+  if (this->_internal_commit_index() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(5, this->_internal_commit_index(), target);
+  }
+
+  if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
+    target = ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
+        _internal_metadata_.unknown_fields<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(::PROTOBUF_NAMESPACE_ID::UnknownFieldSet::default_instance), target, stream);
+  }
+  // @@protoc_insertion_point(serialize_to_array_end:craft.LogState)
+  return target;
+}
+
+size_t LogState::ByteSizeLong() const {
+// @@protoc_insertion_point(message_byte_size_start:craft.LogState)
+  size_t total_size = 0;
+
+  uint32_t cached_has_bits = 0;
+  // Prevent compiler warnings about cached_has_bits being unused
+  (void) cached_has_bits;
+
+  // uint64 last_log_index = 2;
+  if (this->_internal_last_log_index() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_last_log_index());
+  }
+
+  // uint64 last_log_term = 3;
+  if (this->_internal_last_log_term() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_last_log_term());
+  }
+
+  // uint64 first_log_index = 4;
+  if (this->_internal_first_log_index() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_first_log_index());
+  }
+
+  // uint64 commit_index = 5;
+  if (this->_internal_commit_index() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_commit_index());
+  }
+
+  // int32 node_id = 1;
+  if (this->_internal_node_id() != 0) {
+    total_size += ::_pbi::WireFormatLite::Int32SizePlusOne(this->_internal_node_id());
+  }
+
+  return MaybeComputeUnknownFieldsSize(total_size, &_impl_._cached_size_);
+}
+
+const ::PROTOBUF_NAMESPACE_ID::Message::ClassData LogState::_class_data_ = {
+    ::PROTOBUF_NAMESPACE_ID::Message::CopyWithSourceCheck,
+    LogState::MergeImpl
+};
+const ::PROTOBUF_NAMESPACE_ID::Message::ClassData*LogState::GetClassData() const { return &_class_data_; }
+
+
+void LogState::MergeImpl(::PROTOBUF_NAMESPACE_ID::Message& to_msg, const ::PROTOBUF_NAMESPACE_ID::Message& from_msg) {
+  auto* const _this = static_cast<LogState*>(&to_msg);
+  auto& from = static_cast<const LogState&>(from_msg);
+  // @@protoc_insertion_point(class_specific_merge_from_start:craft.LogState)
+  GOOGLE_DCHECK_NE(&from, _this);
+  uint32_t cached_has_bits = 0;
+  (void) cached_has_bits;
+
+  if (from._internal_last_log_index() != 0) {
+    _this->_internal_set_last_log_index(from._internal_last_log_index());
+  }
+  if (from._internal_last_log_term() != 0) {
+    _this->_internal_set_last_log_term(from._internal_last_log_term());
+  }
+  if (from._internal_first_log_index() != 0) {
+    _this->_internal_set_first_log_index(from._internal_first_log_index());
+  }
+  if (from._internal_commit_index() != 0) {
+    _this->_internal_set_commit_index(from._internal_commit_index());
+  }
+  if (from._internal_node_id() != 0) {
+    _this->_internal_set_node_id(from._internal_node_id());
+  }
+  _this->_internal_metadata_.MergeFrom<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(from._internal_metadata_);
+}
+
+void LogState::CopyFrom(const LogState& from) {
+// @@protoc_insertion_point(class_specific_copy_from_start:craft.LogState)
+  if (&from == this) return;
+  Clear();
+  MergeFrom(from);
+}
+
+bool LogState::IsInitialized() const {
+  return true;
+}
+
+void LogState::InternalSwap(LogState* other) {
+  using std::swap;
+  _internal_metadata_.InternalSwap(&other->_internal_metadata_);
+  ::PROTOBUF_NAMESPACE_ID::internal::memswap<
+      PROTOBUF_FIELD_OFFSET(LogState, _impl_.node_id_)
+      + sizeof(LogState::_impl_.node_id_)
+      - PROTOBUF_FIELD_OFFSET(LogState, _impl_.last_log_index_)>(
+          reinterpret_cast<char*>(&_impl_.last_log_index_),
+          reinterpret_cast<char*>(&other->_impl_.last_log_index_));
+}
+
+::PROTOBUF_NAMESPACE_ID::Metadata LogState::GetMetadata() const {
+  return ::_pbi::AssignDescriptors(
+      &descriptor_table_types_2eproto_getter, &descriptor_table_types_2eproto_once,
+      file_level_metadata_types_2eproto[7]);
+}
+
 // @@protoc_insertion_point(namespace_scope)
 }  // namespace craft
 PROTOBUF_NAMESPACE_OPEN
@@ -1949,6 +2265,10 @@ Arena::CreateMaybeMessage< ::craft::AppendEntriesReply >(Arena* arena) {
 template<> PROTOBUF_NOINLINE ::craft::SyncMessageReply*
 Arena::CreateMaybeMessage< ::craft::SyncMessageReply >(Arena* arena) {
   return Arena::CreateMessageInternal< ::craft::SyncMessageReply >(arena);
+}
+template<> PROTOBUF_NOINLINE ::craft::LogState*
+Arena::CreateMaybeMessage< ::craft::LogState >(Arena* arena) {
+  return Arena::CreateMessageInternal< ::craft::LogState >(arena);
 }
 PROTOBUF_NAMESPACE_CLOSE
 

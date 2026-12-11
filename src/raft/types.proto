@@ -50,3 +50,12 @@ message SyncMessageReply {
     uint64 last_log_index = 2;
     uint64 commit_log_index = 3;
 }
+
+// 节点日志状态：leader 用它对齐 follower，避免一格一格回退
+message LogState {
+    int32  node_id        = 1;
+    uint64 last_log_index = 2;
+    uint64 last_log_term  = 3;
+    uint64 first_log_index = 4;
+    uint64 commit_index   = 5;
+}

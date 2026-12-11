@@ -131,12 +131,18 @@ private:
     m_sylar::Task<bool> sendBatch(std::shared_ptr<RaftNodeCore> node, uint64_t from,
                                   uint64_t last, bool withEntries);
 
+    // 复制失败时直接查对端日志状态，返回 last_log_index（失败返回 0）。
+    // 只在 AppendEntriesTask 内部用，调用时持有 Controller 锁。
+    m_sylar::Task<uint64_t> refreshPeer(std::shared_ptr<RaftNodeCore> node, int id);
+
 private:
     uint64_t m_term {0};
     NodeState::State m_state {NodeState::State::InValid};
     std::vector<uint64_t> m_targets{};
     std::vector<PeerState> m_peer_state;   // 每节点状态
     std::vector<uint64_t> m_next;          // 每个节点的 nextIndex（0 = 放弃）
+    std::vector<uint64_t> m_match;         // 每个节点已确认的 matchIndex
+    std::vector<uint8_t>  m_retry;         // 每个节点刷新状态的次数
     std::vector<uint64_t> m_batch;         // 本轮实际发送的节点
 
     uint64_t m_begin {0};

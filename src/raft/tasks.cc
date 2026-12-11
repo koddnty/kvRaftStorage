@@ -213,11 +213,23 @@ m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
     const size_t n = node->getNodeCount();
     const int self = node->getId();
 
-    // 每个节点的 nextIndex：初始 = begin；自己视为已追平
+    // 每个节点的 nextIndex / matchIndex：优先用节点上维护的进度。
+    // 进度由 leader 当选后 refreshPeerStates() 和对端 announce 得到，
+    // 不再需要从末尾一格一格试探。
     m_next.assign(n, m_begin);
-    if (self >= 0 && static_cast<size_t>(self) < n) { m_next[self] = last + 1; }
+    m_match.assign(n, 0);
+    m_retry.assign(n, 0);
+    for (auto id : m_targets) {
+        const uint64_t saved = node->getPeerNextIndex(static_cast<int>(id));
+        if (saved != 0) { m_next[id] = (saved > last) ? (last + 1) : saved; }
+        m_match[id] = node->getPeerMatchIndex(static_cast<int>(id));
+    }
+    if (self >= 0 && static_cast<size_t>(self) < n) {
+        m_next[self] = last + 1;
+        m_match[self] = last;
+    }
 
-    // 心跳（count == 0）：一轮空包，不回退
+    // 心跳包发送
     if (m_count == 0) {
         m_batch = m_targets;
         if (!co_await sendBatch(node, m_begin, m_begin, /*withEntries=*/false)) { co_return; }
@@ -225,25 +237,31 @@ m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
         co_return;
     }
 
-    // 复制：按 per-peer nextIndex 分组发送，失败的回退一格后重发
+    // 复制：按 nextIndex 分组，next 相同的 peer 共用一份请求（sendBatch 的批）。
+    // 起始进度不同的节点会先各自发 1 批（每批最多 128 条）把缺失的第一条对齐，
+    // 之后它们的 next 相同，就能继续合批、直接广播相同区间。
     while (true) {
         uint64_t from = 0;
         bool any = false;
         for (auto id : m_targets) {
+            if (static_cast<int>(id) == self) { continue; }
             if (m_next[id] == 0 || m_next[id] > last) { continue; }
             if (!any || m_next[id] < from) { from = m_next[id]; any = true; }
         }
         if (!any) { break; }                     // 都追平或都放弃
 
         m_batch.clear();
-        for (auto id : m_targets) { if (m_next[id] == from) { m_batch.push_back(id); } }
+        for (auto id : m_targets) {
+            if (static_cast<int>(id) == self) { continue; }
+            if (m_next[id] == from) { m_batch.push_back(id); }
+        }
 
         if (!co_await sendBatch(node, from, last, /*withEntries=*/true)) { co_return; }
     }
 
-    // 多数派：自己 + 已追平到 last 的节点
+    // 日志提交
     int ok = 1;
-    for (auto id : m_targets) { if (m_next[id] > last) { ++ok; } }
+    for (auto id : m_targets) { if (m_match[id] >= last) { ++ok; } }
 
     if (ok * 2 > static_cast<int>(n)) {
         const uint64_t term = node->getNodeState()->getTerm();
@@ -266,6 +284,11 @@ m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
     co_return;
 }
 
+// 单次 AppendEntries 最多带多少条日志。
+// 落后很多时（比如重启后差 2 万条）分批发，避免一个几百 KB 的大帧跨几十次 recv，
+// 也符合 Raft 常见的 batch 上限做法。
+static constexpr uint64_t kMaxEntriesPerBatch = 128;
+
 m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_t from,
                                                  uint64_t last, bool withEntries) {
     const uint64_t prev = (from == 0) ? 0 : from - 1;
@@ -277,9 +300,13 @@ m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_
     args.set_prev_log_index(prev);
     args.set_prev_log_term(prev == 0 ? 0 : node->getNodeLog()->getTermAt(prev).value_or(0));
 
+    uint64_t batch_last = last;                 // 本批实际覆盖到的最后一条
     if (withEntries && last >= from) {
-        auto entries = node->getNodeLog()->getEntriesFrom(from, static_cast<int32_t>(last - from + 1));
+        const uint64_t want = last - from + 1;
+        const uint64_t cnt  = std::min<uint64_t>(want, kMaxEntriesPerBatch);
+        auto entries = node->getNodeLog()->getEntriesFrom(from, static_cast<int32_t>(cnt));
         for (auto& e : entries) { args.add_entries()->CopyFrom(e); }
+        batch_last = from + cnt - 1;
     }
 
     auto req_bytes = std::make_shared<std::string>(args.SerializeAsString());
@@ -294,6 +321,10 @@ m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_
     // 本批节点先都按"没回包"处理，有回包再覆盖
     for (auto id : m_batch) {
         markPeer(id, PeerState::RpcFailed);
+        node->setPeerProgress(static_cast<int>(id),
+                              node->getPeerLastLogIndex(static_cast<int>(id)),
+                              node->getPeerLastLogTerm(static_cast<int>(id)),
+                              m_next[id], m_match[id], ::craft::PeerState::State::Init);
         m_next[id] = 0;
     }
 
@@ -311,11 +342,34 @@ m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_
         }
         if (!reply.success()) {
             markPeer(id, PeerState::Behind);
-            m_next[id] = (from > 1) ? (from - 1) : 0;    // 回退一格；退到底就放弃
+            // 不再盲退：直接问对端要真实日志状态，把 nextIndex 对齐到 last_log_index+1。
+            if (++m_retry[id] > 2) { m_next[id] = 0; continue; }   // 避免反复刷新死循环
+
+            const uint64_t peer_last = co_await refreshPeer(node, static_cast<int>(id));
+            if (peer_last == 0) { m_next[id] = 0; continue; }
+
+            // 如果对端在 peer_last 处的任期和我们一致，说明前缀一致，可以直接记 match
+            const uint64_t peer_term = node->getPeerLastLogTerm(static_cast<int>(id));
+            const uint64_t our_term  = node->getNodeLog()->getTermAt(peer_last).value_or(UINT64_MAX);
+            if (peer_last <= last && our_term == peer_term) {
+                m_match[id] = peer_last;
+            }
+
+            m_next[id] = (peer_last >= last) ? (last + 1) : (peer_last + 1);
+            node->setPeerProgress(static_cast<int>(id), peer_last, peer_term,
+                                  m_next[id], m_match[id], ::craft::PeerState::State::Init);
             continue;
         }
         markPeer(id, PeerState::Success);
-        m_next[id] = last + 1;                           // 已追平
+        m_next[id]  = batch_last + 1;                    // 本批追平；没到 last 的话下一轮继续
+        m_match[id] = batch_last;
+        // 追到 leader 当前末尾才算 Ready，否则还在补日志（Init）
+        node->setPeerProgress(static_cast<int>(id), batch_last,
+                              node->getNodeLog()->getTermAt(batch_last).value_or(0),
+                              batch_last + 1, batch_last,
+                              (batch_last >= node->getNodeLog()->getLastLogIdx())
+                                  ? ::craft::PeerState::State::Ready
+                                  : ::craft::PeerState::State::Init);
     }
     co_return true;
 }
@@ -331,6 +385,24 @@ void AppendEntriesTask::setTarget(const std::vector<uint64_t>& peers) {
 
 void AppendEntriesTask::markPeer(uint64_t id, PeerState st) {
     if (id < m_peer_state.size()) { m_peer_state[id] = st; }
+}
+
+
+// 复制失败时直接问对端要日志状态：
+// 一次 RPC 就能把 nextIndex 对齐到真实位置，替代盲目逐格回退。
+m_sylar::Task<uint64_t> AppendEntriesTask::refreshPeer(RaftNodeCore::ptr node, int id) {
+    auto req_bytes  = std::make_shared<std::string>();
+    auto resp_bytes = std::make_shared<std::string>();
+
+    auto cs = co_await node->getClient()->call(id, "craft", "logState", req_bytes, resp_bytes);
+    if (cs != RPC::CallState::SUCCESS) { co_return 0; }
+
+    craft::LogState st;
+    if (!st.ParseFromString(*resp_bytes)) { co_return 0; }
+
+    node->setPeerProgress(id, st.last_log_index(), st.last_log_term(),
+                          st.last_log_index() + 1, 0, ::craft::PeerState::State::Init);
+    co_return st.last_log_index();
 }
 
 }

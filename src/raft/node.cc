@@ -169,6 +169,10 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::startElection() 
 
     if (m_node->getState() != NodeState::State::Leader) { co_return; }
 
+    // 当选后先对齐所有 follower 的日志进度（nextIndex/matchIndex），
+    // 再发 no-op；这样补日志时直接按对端真实位置分批，不需要盲退。
+    co_await refreshPeerStates();
+
     // 当选后追加一条 no-op（空命令）并复制：
     // 它是本任期条目，被多数派确认后 commit 会一并追上所有历史日志。
     // 否则断电/换届后 commit 会一直停在 0，直到第一条用户写入。
@@ -204,7 +208,7 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::heartBeat() {
     std::vector<uint64_t> targets;
     for (uint64_t i = 0; i < m_node->getNodeCount(); ++i) { targets.push_back(i); }
 
-    const uint64_t log_idx = co_await m_node->lastLogIdx();   // 锁内取
+    const uint64_t log_idx = co_await m_node->getLastLogIdx();   // 锁内取
 
     // count == 0：空包心跳
     auto task = std::make_shared<AppendEntriesTask>(m_node, log_idx, 0);
@@ -230,5 +234,27 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::heartBeat() {
 }
 
 
+
+
+// 当选 leader 后，主动查询每个 peer 的日志状态，交给 core 写入本地进度。
+// RPC 属于外壳职责，core 只负责"拿到状态后怎么记"。
+m_sylar::Task<void> RaftNodeClient::refreshPeerStates() {
+    for (size_t i = 0; i < m_node->getNodeCount(); ++i) {
+        if (static_cast<int>(i) == m_node->getId()) { continue; }
+
+        auto req_bytes  = std::make_shared<std::string>();
+        auto resp_bytes = std::make_shared<std::string>();
+        auto cs = co_await m_node->getClient()->call(static_cast<int>(i), "craft", "logState",
+                                                     req_bytes, resp_bytes);
+        if (cs != RPC::CallState::SUCCESS) { continue; }
+
+        craft::LogState st;
+        if (!st.ParseFromString(*resp_bytes)) { continue; }
+
+        co_await m_node->setPeerLogState(static_cast<int>(i),
+                                           st.last_log_index(), st.last_log_term());
+    }
+    co_return;
+}
 
 }
