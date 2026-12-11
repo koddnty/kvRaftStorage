@@ -1,8 +1,10 @@
 //
 // Created by koddnty on 2026/12/6.
 //
+#include <cstring>
 #include <random>
 #include "node.hpp"
+#include "kv/command.pb.h"
 
 namespace craft {
 static auto g_logger = M_SYLAR_LOG_NAME("craft");
@@ -66,22 +68,96 @@ m_sylar::Task<void> RaftNodeClient::init(craft::RPC::RpcDefine& define, int node
             co_return;
         });
     m_sylar::TimeManager::getInstance()->addTimer(m_leader_timer);
+
+    // 转发 put 的 RPC 入口（注册在 Raft 服务上，只做本地写入）
+    m_node->getServer()->registeRoute("craft", "put",
+        std::bind(&RaftNodeClient::handlePutRpc, this,
+                  std::placeholders::_1, std::placeholders::_2));
     co_return;
 }
 
-m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::put(const std::string& cmd) {
-    // 使用函数
-    if (m_node->getState() != NodeState::State::Leader) {co_return AppendEntriesTask::State::BadState; }
-    // 日志和任期匹配,进行日志复制
-    // 日志追加
-    uint64_t rt = co_await m_node->appendLog(cmd, /*require_leader=*/true);
-    if (rt == 0) {
-        co_return AppendEntriesTask::State::Failed;
-    }
-    AppendEntriesTask::State st = co_await appendEntries(rt, 1);
-    co_return st; 
+// 把 put 组装成日志命令（Command{put}）
+static std::string encodePutCommand(const std::string& key, const std::string& value,
+                                    uint64_t client_id, uint64_t seq) {
+    craft::Command cmd;
+    auto* p = cmd.mutable_put();
+    p->set_client_id(client_id);
+    p->set_seq(seq);
+    p->set_key(key);
+    p->set_value(value);
+    return cmd.SerializeAsString();
 }
 
+// 只在本节点是 leader 时调用：追加 -> 复制 -> 等提交
+m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::localPut(const std::string& key,
+                                                                 const std::string& value,
+                                                                 uint64_t client_id, uint64_t seq) {
+    PutResult r;
+    if (m_node->getState() != NodeState::State::Leader) {
+        r.state = AppendEntriesTask::State::BadState;
+        co_return r;
+    }
+
+    const std::string cmd = encodePutCommand(key, value, client_id, seq);
+    const uint64_t idx = co_await m_node->appendLog(cmd, /*require_leader=*/true);
+    if (idx == 0) {
+        r.state = AppendEntriesTask::State::Failed;
+        co_return r;
+    }
+
+    r.index = idx;
+    r.state = co_await appendEntries(idx, 1);
+    co_return r;
+}
+
+m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::put(const std::string& key,
+                                                             const std::string& value,
+                                                             uint64_t client_id, uint64_t seq) {
+    // 自己是 leader：直接写
+    if (m_node->getState() == NodeState::State::Leader) {
+        co_return co_await localPut(key, value, client_id, seq);
+    }
+
+    // 否则转发给当前 leader
+    const int leader = m_node->getLeaderId();
+    if (leader < 0 || leader == m_node->getId()) {
+        co_return PutResult{AppendEntriesTask::State::BadState, 0};
+    }
+
+    auto req_bytes = std::make_shared<std::string>(
+        encodePutCommand(key, value, client_id, seq));
+    auto resp_bytes = std::make_shared<std::string>();
+    auto st = co_await m_node->getClient()->call(leader, "craft", "put", req_bytes, resp_bytes);
+    if (st != RPC::CallState::SUCCESS || resp_bytes->size() != sizeof(uint64_t)) {
+        co_return PutResult{AppendEntriesTask::State::Failed, 0};
+    }
+
+    uint64_t idx = 0;
+    std::memcpy(&idx, resp_bytes->data(), sizeof(idx));
+    if (idx == 0) {
+        co_return PutResult{AppendEntriesTask::State::Failed, 0};
+    }
+    co_return PutResult{AppendEntriesTask::State::Success, idx};
+}
+
+m_sylar::Task<void> RaftNodeClient::handlePutRpc(std::shared_ptr<RPC::Request> req,
+                                                 RPC::RPCSession::ptr session) {
+    uint64_t idx = 0;
+
+    craft::Command cmd;
+    if (cmd.ParseFromString(req->data()) && cmd.has_put()) {
+        const auto& p = cmd.put();
+        PutResult r = co_await localPut(p.key(), p.value(), p.client_id(), p.seq());  // 只本地写
+        if (r.state == AppendEntriesTask::State::Success) { idx = r.index; }
+    }
+
+    RPC::Response resp;
+    resp.set_id(req->id());
+    resp.set_code(0);
+    resp.set_data(std::string(reinterpret_cast<const char*>(&idx), sizeof(idx)));
+    co_await session->co_sendRpcMessage(resp);
+    co_return;
+}
 
 
 // 选举函数,选举超时后使用

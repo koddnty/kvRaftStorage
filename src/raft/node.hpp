@@ -17,7 +17,18 @@ public:
 
 
     // api
-    m_sylar::Task<AppendEntriesTask::State> put(const std::string& cmd);     // 发送命令
+    struct PutResult {
+        AppendEntriesTask::State state {AppendEntriesTask::State::Invalid};
+        uint64_t                 index {0};      // 被提交的日志索引
+    };
+
+    // 客户端 put：本节点是 leader 就直接写，否则通过 RPC 转发给 leader
+    // client_id/seq 用于去重（HTTP 层没传时为 0）
+    m_sylar::Task<PutResult> put(const std::string& key, const std::string& value,
+                                 uint64_t client_id = 0, uint64_t seq = 0);
+
+    // RPC 入口：接收转发过来的 put（只做本地写入，不再转发，避免环路）
+    m_sylar::Task<void> handlePutRpc(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);
 
 
     m_sylar::Task<void, m_sylar::TaskBeginExecuter> startElection();            // 拉票
@@ -41,6 +52,11 @@ public:
      *
      */
     m_sylar::Task<void, m_sylar::TaskBeginExecuter> heartBeat();
+
+private:
+    // 只在本节点是 leader 时调用
+    m_sylar::Task<PutResult> localPut(const std::string& key, const std::string& value,
+                                      uint64_t client_id, uint64_t seq);
 
 private:
     std::shared_ptr<RaftNodeCore> m_node;

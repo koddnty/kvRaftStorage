@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package craft;
+
+message Command {
+    oneof op {
+        PutCommand    put    = 1;
+        GetCommand    get    = 2;
+        DeleteCommand remove = 3;     // 后面做删除时用
+    }
+}
+
+message PutCommand {
+    uint64 client_id = 1;
+    uint64 seq       = 2;             // 每个 client 单调递增
+    bytes  key       = 3;
+    bytes  value     = 4;
+}
+
+message GetCommand {
+    uint64 request_id = 1;            // 配对 apply 结果
+    bytes  key        = 2;
+}
+
+message DeleteCommand {
+    uint64 client_id = 1;
+    uint64 seq       = 2;
+    bytes  key       = 3;
+}

@@ -299,6 +299,7 @@ m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntr
     // 成为follower并更新定时器信息
     co_await becomeFollower(entries.term());
     m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
+    m_leader_id.store(entries.leader_id(), std::memory_order_release);
     reply.set_term(m_state->getTerm());
 
     // 检查日志状态
@@ -314,6 +315,7 @@ m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntr
 
 
 m_sylar::Task<bool> RaftNodeCore::becomeFollower(uint64_t term) {
+    m_leader_id.store(-1, std::memory_order_release);      // 下台后 leader 未知，等心跳再更新
     if (m_state->getState() == NodeState::State::Follower && term == m_state->getTerm()) {
         m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
         co_return true;
@@ -328,6 +330,7 @@ m_sylar::Task<bool>  RaftNodeCore::becomeCandidate() {
     // }
 
     m_recent_leader_heart = m_sylar::GetCurrentTime_ms();   // 本轮选举已开始，重置截止时间
+    m_leader_id.store(-1, std::memory_order_release);
     co_return co_await m_state->becomeCandidate();
 
 }
@@ -338,6 +341,7 @@ m_sylar::Task<bool>  RaftNodeCore::becomeLeader() {
     }
     bool rt = co_await m_state->becomeLeader();
     if (!rt) {co_return rt; }
+    m_leader_id.store(m_id, std::memory_order_release);
 
     // TODO 发送no - op日志
     co_return true;

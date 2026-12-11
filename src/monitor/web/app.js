@@ -14,9 +14,15 @@
     const tbody = document.querySelector('#nodes tbody');
     const detail = $('detail');
     const detailTitle = $('detail-title');
+    const putTarget = $('put-target');
+    const putKey = $('put-key');
+    const putValue = $('put-value');
+    const putSubmit = $('put-submit');
+    const putResult = $('put-result');
 
     let selectedPort = null;
     let timer = null;
+    let leaderPort = null;        // 最近一次轮询得到的 leader 端口
 
     // ---------- 工具 ----------
     function parsePorts(text) {
@@ -58,6 +64,7 @@
             .sort((a, b) => b.node.term - a.node.term)[0];
         const maxTerm = online.reduce((m, r) => Math.max(m, r.node.term), 0);
 
+        leaderPort = leader ? leader.port : null;
         $('summary-leader').textContent = leader
             ? `node${leader.node.id} :${leader.port}`
             : '（无）';
@@ -114,6 +121,44 @@
         }
     }
 
+    // ---------- 写操作 ----------
+    function refreshTargets() {
+        const ports = parsePorts(portsInput.value || DEFAULT_PORTS);
+        const prev = putTarget.value || localStorage.getItem('raft_monitor_target');
+        putTarget.innerHTML = ports.map(p => `<option value="${p}">:${p}</option>`).join('');
+        if ([...putTarget.options].some(o => o.value === prev)) {
+            putTarget.value = prev;
+        } else if (ports.length) {
+            putTarget.value = String(ports[0]);
+        }
+    }
+
+    async function doPut() {
+        const key = putKey.value.trim();
+        const value = putValue.value;
+        if (!key) { putResult.textContent = 'key 不能为空'; return; }
+
+        const port = parseInt(putTarget.value, 10);
+        if (!port) { putResult.textContent = '请选择目标节点'; return; }
+        localStorage.setItem('raft_monitor_target', String(port));
+
+        const url = `http://${location.hostname}:${port}/put`
+            + `?key=${encodeURIComponent(key)}&value=${encodeURIComponent(value)}`;
+
+        putSubmit.disabled = true;
+        putResult.textContent = `POST ${url}`;
+        try {
+            const resp = await fetch(url, { method: 'POST', cache: 'no-store' });
+            const text = await resp.text();
+            putResult.textContent = `HTTP ${resp.status}\n${text}`;
+            if (resp.ok) tick();                      // 成功后刷新一次状态
+        } catch (e) {
+            putResult.textContent = '请求失败: ' + (e && e.message ? e.message : e);
+        } finally {
+            putSubmit.disabled = false;
+        }
+    }
+
     // ---------- 轮询 ----------
     async function tick() {
         const ports = parsePorts(portsInput.value || DEFAULT_PORTS);
@@ -138,13 +183,22 @@
 
     $('apply').addEventListener('click', () => {
         localStorage.setItem('raft_monitor_ports', portsInput.value);
+        refreshTargets();
         tick();
     });
+
+    putTarget.addEventListener('change', () => {
+        localStorage.setItem('raft_monitor_target', putTarget.value);
+    });
+    putSubmit.addEventListener('click', doPut);
+    putKey.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') doPut(); });
+    putValue.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') doPut(); });
 
     autoBox.addEventListener('change', schedule);
 
     // ---------- 启动 ----------
     portsInput.value = localStorage.getItem('raft_monitor_ports') || DEFAULT_PORTS;
+    refreshTargets();
     tick();
     schedule();
 })();

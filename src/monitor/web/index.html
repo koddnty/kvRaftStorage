@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Raft 集群监控</title>
-    <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="/style.css?v=2">
 </head>
 <body>
 <header>
@@ -41,11 +41,24 @@
     </table>
 </section>
 
+<section class="write">
+    <h2>写操作（PUT）</h2>
+    <div class="write-row">
+        <label>目标
+            <select id="put-target"></select>
+        </label>
+        <label>key <input id="put-key" type="text" spellcheck="false" placeholder="key"></label>
+        <label>value <input id="put-value" type="text" spellcheck="false" placeholder="value"></label>
+        <button id="put-submit">提交</button>
+    </div>
+    <pre id="put-result" class="muted">-</pre>
+</section>
+
 <section class="detail">
     <h2>原始状态 <span id="detail-title" class="muted">（点击某一行）</span></h2>
     <pre id="detail">-</pre>
 </section>
 
-<script src="./app.js"></script>
+<script src="/app.js?v=2"></script>
 </body>
 </html>

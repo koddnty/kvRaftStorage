@@ -44,12 +44,50 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> initRaftNode
 }
 
 
-m_sylar::Task<void> push() {
-    if (AppendEntriesTask::State::Success != co_await client->put("hhh")) {
-        M_SYLAR_LOG_INFO(g_logger) << " push log failed";
+// 统一的 JSON 回包
+static m_sylar::Task<void> sendJson(m_sylar::http::HttpSession::ptr session,
+                                    int code, std::string body) {
+    session->setKeepAlive(false);
+    auto resp = session->getResponse();
+    resp->setStatus(static_cast<m_sylar::http::StatusCode>(code));
+    resp->setBody(body);
+    resp->replaceHeader("Content-Type", "application/json; charset=utf-8");
+    resp->replaceHeader("Access-Control-Allow-Origin", "*");
+    co_await session->co_sendResp();
+    co_return;
+}
+
+// POST /put?key=xxx&value=yyy
+m_sylar::Task<void> handlePut(m_sylar::http::HttpSession::ptr session) {
+    auto req = session->getRequest();
+    const std::string key   = req->getParam("key");
+    const std::string value = req->getParam("value");
+
+    if (key.empty()) {
+        co_await sendJson(session, 400, "{\"ok\":false,\"err\":\"missing key\"}");
         co_return;
     }
-    M_SYLAR_LOG_INFO(g_logger) << " push log successed";
+    if (!client) {
+        co_await sendJson(session, 503, "{\"ok\":false,\"err\":\"node not ready\"}");
+        co_return;
+    }
+
+    // 可选的去重键：?client_id=1&seq=2
+    uint64_t client_id = 0, seq = 0;
+    try {
+        if (!req->getParam("client_id").empty()) client_id = std::stoull(req->getParam("client_id"));
+        if (!req->getParam("seq").empty())       seq       = std::stoull(req->getParam("seq"));
+    } catch (...) { /* 非法参数按 0 处理 */ }
+
+    auto r = co_await client->put(key, value, client_id, seq);
+    if (r.state == AppendEntriesTask::State::Success) {
+        co_await sendJson(session, 200,
+            "{\"ok\":true,\"index\":" + std::to_string(r.index) + "}");
+    }
+    else {
+        co_await sendJson(session, 503,
+            "{\"ok\":false,\"err\":\"put failed\"}");
+    }
     co_return;
 }
 
@@ -123,7 +161,7 @@ int main(int argc, char** argv) {
     std::dynamic_pointer_cast<m_sylar::IPv4Address>(addr)->setPort(port);
     server->bind(addr, 6);
 
-    server->GET("/push", m_sylar::http::HttpServer::HandlerFunc(push));
+    server->POST("/put", m_sylar::http::HttpServer::HandlerFunc(handlePut));
     craft::web::start(server, []() -> m_sylar::Task<craft::web::NodeView> {
         co_return co_await node->statusView();
     });

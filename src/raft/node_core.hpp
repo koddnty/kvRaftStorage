@@ -55,6 +55,9 @@ public:
     [[nodiscard]] NodeState::State getState() const {return m_state->getState();}
     [[nodiscard]] NodeState::ptr getNodeState() const {return m_state;}
     [[nodiscard]] RPC::RPCClient::ptr getClient() const {return m_mgr->getClient();}
+    [[nodiscard]] RPC::RPCServer::ptr getServer() const {return m_mgr->getServer();}
+    // 当前 leader（-1 = 未知），供 put/get 转发使用
+    [[nodiscard]] int getLeaderId() const {return m_leader_id.load(std::memory_order_acquire);}
     [[nodiscard]] size_t getNodeCount() const {return m_node_count;}
     [[nodiscard]] Controller::ptr getController() const {return m_controller;}
     [[nodiscard]] NodeLog::ptr getNodeLog() const {return m_log;}
@@ -102,6 +105,7 @@ private:
     // 选举时间状态（外壳通过 electionTimeout / renewElectionDeadline 访问）
     uint64_t m_election_interval_time {0};
     std::atomic<uint64_t> m_recent_leader_heart {0};
+    std::atomic<int> m_leader_id {-1};                  // 当前 leader 的 id
 
 
 
