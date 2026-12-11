@@ -10,7 +10,7 @@ std::ostream& operator<<(std::ostream& os, const NodeState& p) {
     os << "term: " << p.m_term
         << "\nvote for: " << p.m_voted_for
         << "\nrole: ";
-    switch (p.m_node_state) {
+    switch (p.m_node_state.load(std::memory_order_acquire)) {
         case NodeState::State::Follower:
             os << "Follower";
             break;
@@ -58,7 +58,7 @@ m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
         // changed: 任期前进 ⇒ 本任期还没投票；先落盘（否则重启后可能重复投票）
         m_term = term;
         m_voted_for = -1;
-        m_node_state = State::Follower;
+        m_node_state.store(State::Follower, std::memory_order_release);
         m_meta.setCurrentTerm(m_term);
         m_meta.setVotedFor(m_voted_for);
         if (co_await m_meta.save() != m_sylar::IOState::SUCCESS) {
@@ -68,7 +68,7 @@ m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
     }
     else {
         // changed: 同任期只是降级，投票记录保持不变（本任期确实投过票）
-        m_node_state = State::Follower;
+        m_node_state.store(State::Follower, std::memory_order_release);
     }
     M_SYLAR_LOG_INFO(g_logger) << "节点状态更新:\n" << *this;
     co_return true;
@@ -76,7 +76,7 @@ m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
 
 
 m_sylar::Task<bool>  NodeState::becomeCandidate() {
-    m_node_state = State::Candidate;
+    m_node_state.store(State::Candidate, std::memory_order_release);
     m_voted_for = m_id;
 
     m_term++;
@@ -100,12 +100,12 @@ m_sylar::Task<bool>  NodeState::becomeCandidate() {
 
 m_sylar::Task<bool>  NodeState::becomeLeader() {
     M_SYLAR_LOG_INFO(g_logger) << "节点 " << m_id << " 成为leader";
-    if (m_node_state != State::Candidate) {
-        M_SYLAR_LOG_WARN(g_logger) << "无效状态：无法从非candidate状态转换到leader状态，当前状态：" << static_cast<int>(m_node_state);
+    if (m_node_state.load(std::memory_order_acquire) != State::Candidate) {
+        M_SYLAR_LOG_WARN(g_logger) << "无效状态：无法从非candidate状态转换到leader状态，当前状态：" << static_cast<int>(m_node_state.load(std::memory_order_acquire));
         co_return false;
     }
 
-    m_node_state = State::Leader;
+    m_node_state.store(State::Leader, std::memory_order_release);
     m_voted_for = m_id;
 
     m_meta.setCurrentTerm(m_term);
@@ -121,7 +121,7 @@ m_sylar::Task<bool>  NodeState::becomeLeader() {
 
 // 从id节点获得了一票
 NodeState::VoteState NodeState::gainVote(int id, size_t term) {
-    if (term != m_term || m_node_state != State::Candidate) {
+    if (term != m_term || m_node_state.load(std::memory_order_acquire) != State::Candidate) {
         return VoteState::FAILED;
     }
 
@@ -146,7 +146,7 @@ m_sylar::Task<NodeState::VoteState> NodeState::castVote(int id, size_t term, con
 
     if (term > m_term) {
         m_term = term;
-        m_node_state = State::Follower;
+        m_node_state.store(State::Follower, std::memory_order_release);
         m_voted_for = -1;
         // changed: 任期前进必须先落盘再返回 RETRY（否则崩溃后任期回退，可能重复投票）
         m_meta.setCurrentTerm(m_term);

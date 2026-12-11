@@ -74,7 +74,7 @@ m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::put(const std::string& c
     if (m_node->getState() != NodeState::State::Leader) {co_return AppendEntriesTask::State::BadState; }
     // 日志和任期匹配,进行日志复制
     // 日志追加
-    uint64_t rt = co_await m_node->appendLog(cmd);
+    uint64_t rt = co_await m_node->appendLog(cmd, /*require_leader=*/true);
     if (rt == 0) {
         co_return AppendEntriesTask::State::Failed;
     }
@@ -90,6 +90,20 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::startElection() 
     std::shared_ptr<std::string> m_req = std::make_shared<std::string>();
     std::shared_ptr<std::string> m_resp = std::make_shared<std::string>();
     co_await election->run(m_req, m_resp);
+
+    if (m_node->getState() != NodeState::State::Leader) { co_return; }
+
+    // 当选后追加一条 no-op（空命令）并复制：
+    // 它是本任期条目，被多数派确认后 commit 会一并追上所有历史日志。
+    // 否则断电/换届后 commit 会一直停在 0，直到第一条用户写入。
+    const uint64_t noop_idx = co_await m_node->appendLog("", /*require_leader=*/true);
+    if (noop_idx == 0) {
+        M_SYLAR_LOG_WARN(g_logger) << "leader 追加 no-op 失败, term=" << m_node->getNodeState()->getTerm();
+        co_return;
+    }
+    M_SYLAR_LOG_DEBUG(g_logger) << "leader " << m_node->getId() << " 追加 no-op, idx=" << noop_idx;
+
+    co_await appendEntries(noop_idx, 1);
     co_return;
 }
 

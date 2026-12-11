@@ -2,6 +2,7 @@
 // Created by koddnty on 2026/11/30.
 //
 #pragma once
+#include <atomic>
 #include <memory>
 #include <coroutine/coro20/task.hpp>
 #include "log.hpp"
@@ -44,7 +45,7 @@ public:
 
     void setTerm(const size_t term) {m_term = term;}
 
-    [[nodiscard]] State getState() const {return m_node_state;}
+    [[nodiscard]] State getState() const {return m_node_state.load(std::memory_order_acquire);}
     [[nodiscard]] int getId() const {return m_id;}
     [[nodiscard]] size_t getTerm() const { return m_term; }
     [[nodiscard]] int64_t getVotedFor() const { return m_voted_for; }     // changed: 监控/调试用
@@ -52,7 +53,7 @@ public:
     [[nodiscard]] int getNodeCount() const {return m_votes.size(); }
 
 private:
-    State m_node_state {State::InValid};                         // 节点核心身份
+    std::atomic<State> m_node_state {State::InValid};             // 节点核心身份（跨协程读，用原子）
     int m_id {-1};
     int m_voted_for {-1};                            // 投票给的节点
     size_t m_term {0};                                          // 当前任期

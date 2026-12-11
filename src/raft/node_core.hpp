@@ -42,7 +42,8 @@ public:
     m_sylar::Task<void> stop();
 
     // 失败0， 成功返回持久化的日志索引
-    m_sylar::Task<uint64_t> appendLog(const std::string& cmd);
+    // require_leader：锁内再确认一次身份，避免"锁外检查通过→拿到锁时已降级"的 TOCTOU
+    m_sylar::Task<uint64_t> appendLog(const std::string& cmd, bool require_leader = false);
 
     // 选举请求处理
     m_sylar::Task<void> handleRequestVote(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);            // 投票给其他人，未在term内投票且对方符合资质

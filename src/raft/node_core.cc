@@ -158,10 +158,15 @@ m_sylar::Task<craft::web::NodeView> RaftNodeCore::statusView() {
     co_return v;
 }
 
-m_sylar::Task<uint64_t> RaftNodeCore::appendLog(const std::string& cmd) {
+m_sylar::Task<uint64_t> RaftNodeCore::appendLog(const std::string& cmd, bool require_leader) {
     LogEntry entry;
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
+
+    // 锁内再确认一次：锁外检查通过后、拿到锁之前，角色可能已经变了
+    if (require_leader && getNodeState()->getState() != NodeState::State::Leader) {
+        co_return 0;
+    }
 
     entry.set_term(getNodeState()->getTerm());
     entry.set_command(cmd);
