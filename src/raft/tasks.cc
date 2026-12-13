@@ -342,21 +342,41 @@ m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_
         }
         if (!reply.success()) {
             markPeer(id, PeerState::Behind);
-            // 不再盲退：直接问对端要真实日志状态，把 nextIndex 对齐到 last_log_index+1。
-            if (++m_retry[id] > 2) { m_next[id] = 0; continue; }   // 避免反复刷新死循环
 
-            const uint64_t peer_last = co_await refreshPeer(node, static_cast<int>(id));
-            if (peer_last == 0) { m_next[id] = 0; continue; }
+            // 优先用 follower 给的冲突提示（标准 Raft）：
+            //   - 有 conflict_term：leader 若有该任期的日志，跳到该任期最后一条之后；
+            //   - 否则跳到 conflict_index（对方日志起点/冲突任期起点）；
+            //   - 都没有（老版本对端）才退回"查一次日志状态"。
+            uint64_t next = 0;
+            const uint64_t c_term = reply.conflict_term();
+            const uint64_t c_idx  = reply.conflict_index();
 
-            // 如果对端在 peer_last 处的任期和我们一致，说明前缀一致，可以直接记 match
-            const uint64_t peer_term = node->getPeerLastLogTerm(static_cast<int>(id));
-            const uint64_t our_term  = node->getNodeLog()->getTermAt(peer_last).value_or(UINT64_MAX);
-            if (peer_last <= last && our_term == peer_term) {
-                m_match[id] = peer_last;
+            if (c_term != 0) {
+                const uint64_t idx = node->getNodeLog()->findLastIndexOfTerm(c_term, last);
+                next = (idx != 0) ? (idx + 1) : c_idx;
+            } else if (c_idx != 0) {
+                next = c_idx;
             }
 
-            m_next[id] = (peer_last >= last) ? (last + 1) : (peer_last + 1);
-            node->setPeerProgress(static_cast<int>(id), peer_last, peer_term,
+            if (next == 0) {
+                if (++m_retry[id] > 2) { m_next[id] = 0; continue; }
+
+                const uint64_t peer_last = co_await refreshPeer(node, static_cast<int>(id));
+                if (peer_last == 0) { m_next[id] = 0; continue; }
+
+                const uint64_t peer_term = node->getPeerLastLogTerm(static_cast<int>(id));
+                const uint64_t our_term  = node->getNodeLog()->getTermAt(peer_last).value_or(UINT64_MAX);
+                if (peer_last <= last && our_term == peer_term) {
+                    m_match[id] = peer_last;
+                }
+                next = (peer_last >= last) ? (last + 1) : (peer_last + 1);
+            }
+
+            if (next > last + 1) { next = last + 1; }
+            m_next[id] = next;
+            node->setPeerProgress(static_cast<int>(id),
+                                  node->getPeerLastLogIndex(static_cast<int>(id)),
+                                  node->getPeerLastLogTerm(static_cast<int>(id)),
                                   m_next[id], m_match[id], ::craft::PeerState::State::Init);
             continue;
         }

@@ -100,6 +100,8 @@ PROTOBUF_ATTRIBUTE_NO_DESTROY PROTOBUF_CONSTINIT PROTOBUF_ATTRIBUTE_INIT_PRIORIT
 PROTOBUF_CONSTEXPR AppendEntriesReply::AppendEntriesReply(
     ::_pbi::ConstantInitialized): _impl_{
     /*decltype(_impl_.term_)*/uint64_t{0u}
+  , /*decltype(_impl_.conflict_index_)*/uint64_t{0u}
+  , /*decltype(_impl_.conflict_term_)*/uint64_t{0u}
   , /*decltype(_impl_.success_)*/false
   , /*decltype(_impl_._cached_size_)*/{}} {}
 struct AppendEntriesReplyDefaultTypeInternal {
@@ -203,6 +205,8 @@ const uint32_t TableStruct_types_2eproto::offsets[] PROTOBUF_SECTION_VARIABLE(pr
   ~0u,  // no _inlined_string_donated_
   PROTOBUF_FIELD_OFFSET(::craft::AppendEntriesReply, _impl_.term_),
   PROTOBUF_FIELD_OFFSET(::craft::AppendEntriesReply, _impl_.success_),
+  PROTOBUF_FIELD_OFFSET(::craft::AppendEntriesReply, _impl_.conflict_index_),
+  PROTOBUF_FIELD_OFFSET(::craft::AppendEntriesReply, _impl_.conflict_term_),
   ~0u,  // no _has_bits_
   PROTOBUF_FIELD_OFFSET(::craft::SyncMessageReply, _internal_metadata_),
   ~0u,  // no _extensions_
@@ -231,8 +235,8 @@ static const ::_pbi::MigrationSchema schemas[] PROTOBUF_SECTION_VARIABLE(protode
   { 26, -1, -1, sizeof(::craft::RequestVoteReply)},
   { 34, -1, -1, sizeof(::craft::AppendEntriesArgs)},
   { 46, -1, -1, sizeof(::craft::AppendEntriesReply)},
-  { 54, -1, -1, sizeof(::craft::SyncMessageReply)},
-  { 63, -1, -1, sizeof(::craft::LogState)},
+  { 56, -1, -1, sizeof(::craft::SyncMessageReply)},
+  { 65, -1, -1, sizeof(::craft::LogState)},
 };
 
 static const ::_pb::Message* const file_default_instances[] = {
@@ -258,17 +262,18 @@ const char descriptor_table_protodef_types_2eproto[] PROTOBUF_SECTION_VARIABLE(p
   "\tleader_id\030\002 \001(\005\022\026\n\016prev_log_index\030\003 \001(\004"
   "\022\025\n\rprev_log_term\030\004 \001(\004\022 \n\007entries\030\005 \003(\013"
   "2\017.craft.LogEntry\022\025\n\rleader_commit\030\006 \001(\004"
-  "\"3\n\022AppendEntriesReply\022\014\n\004term\030\001 \001(\004\022\017\n\007"
-  "success\030\002 \001(\010\"R\n\020SyncMessageReply\022\014\n\004ter"
-  "m\030\001 \001(\004\022\026\n\016last_log_index\030\002 \001(\004\022\030\n\020commi"
-  "t_log_index\030\003 \001(\004\"y\n\010LogState\022\017\n\007node_id"
-  "\030\001 \001(\005\022\026\n\016last_log_index\030\002 \001(\004\022\025\n\rlast_l"
-  "og_term\030\003 \001(\004\022\027\n\017first_log_index\030\004 \001(\004\022\024"
-  "\n\014commit_index\030\005 \001(\004b\006proto3"
+  "\"b\n\022AppendEntriesReply\022\014\n\004term\030\001 \001(\004\022\017\n\007"
+  "success\030\002 \001(\010\022\026\n\016conflict_index\030\003 \001(\004\022\025\n"
+  "\rconflict_term\030\004 \001(\004\"R\n\020SyncMessageReply"
+  "\022\014\n\004term\030\001 \001(\004\022\026\n\016last_log_index\030\002 \001(\004\022\030"
+  "\n\020commit_log_index\030\003 \001(\004\"y\n\010LogState\022\017\n\007"
+  "node_id\030\001 \001(\005\022\026\n\016last_log_index\030\002 \001(\004\022\025\n"
+  "\rlast_log_term\030\003 \001(\004\022\027\n\017first_log_index\030"
+  "\004 \001(\004\022\024\n\014commit_index\030\005 \001(\004b\006proto3"
   ;
 static ::_pbi::once_flag descriptor_table_types_2eproto_once;
 const ::_pbi::DescriptorTable descriptor_table_types_2eproto = {
-    false, false, 708, descriptor_table_protodef_types_2eproto,
+    false, false, 755, descriptor_table_protodef_types_2eproto,
     "types.proto",
     &descriptor_table_types_2eproto_once, nullptr, 0, 8,
     schemas, file_default_instances, TableStruct_types_2eproto::offsets,
@@ -1523,6 +1528,8 @@ AppendEntriesReply::AppendEntriesReply(const AppendEntriesReply& from)
   AppendEntriesReply* const _this = this; (void)_this;
   new (&_impl_) Impl_{
       decltype(_impl_.term_){}
+    , decltype(_impl_.conflict_index_){}
+    , decltype(_impl_.conflict_term_){}
     , decltype(_impl_.success_){}
     , /*decltype(_impl_._cached_size_)*/{}};
 
@@ -1539,6 +1546,8 @@ inline void AppendEntriesReply::SharedCtor(
   (void)is_message_owned;
   new (&_impl_) Impl_{
       decltype(_impl_.term_){uint64_t{0u}}
+    , decltype(_impl_.conflict_index_){uint64_t{0u}}
+    , decltype(_impl_.conflict_term_){uint64_t{0u}}
     , decltype(_impl_.success_){false}
     , /*decltype(_impl_._cached_size_)*/{}
   };
@@ -1595,6 +1604,22 @@ const char* AppendEntriesReply::_InternalParse(const char* ptr, ::_pbi::ParseCon
         } else
           goto handle_unusual;
         continue;
+      // uint64 conflict_index = 3;
+      case 3:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 24)) {
+          _impl_.conflict_index_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
+      // uint64 conflict_term = 4;
+      case 4:
+        if (PROTOBUF_PREDICT_TRUE(static_cast<uint8_t>(tag) == 32)) {
+          _impl_.conflict_term_ = ::PROTOBUF_NAMESPACE_ID::internal::ReadVarint64(&ptr);
+          CHK_(ptr);
+        } else
+          goto handle_unusual;
+        continue;
       default:
         goto handle_unusual;
     }  // switch
@@ -1636,6 +1661,18 @@ uint8_t* AppendEntriesReply::_InternalSerialize(
     target = ::_pbi::WireFormatLite::WriteBoolToArray(2, this->_internal_success(), target);
   }
 
+  // uint64 conflict_index = 3;
+  if (this->_internal_conflict_index() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(3, this->_internal_conflict_index(), target);
+  }
+
+  // uint64 conflict_term = 4;
+  if (this->_internal_conflict_term() != 0) {
+    target = stream->EnsureSpace(target);
+    target = ::_pbi::WireFormatLite::WriteUInt64ToArray(4, this->_internal_conflict_term(), target);
+  }
+
   if (PROTOBUF_PREDICT_FALSE(_internal_metadata_.have_unknown_fields())) {
     target = ::_pbi::WireFormat::InternalSerializeUnknownFieldsToArray(
         _internal_metadata_.unknown_fields<::PROTOBUF_NAMESPACE_ID::UnknownFieldSet>(::PROTOBUF_NAMESPACE_ID::UnknownFieldSet::default_instance), target, stream);
@@ -1655,6 +1692,16 @@ size_t AppendEntriesReply::ByteSizeLong() const {
   // uint64 term = 1;
   if (this->_internal_term() != 0) {
     total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_term());
+  }
+
+  // uint64 conflict_index = 3;
+  if (this->_internal_conflict_index() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_conflict_index());
+  }
+
+  // uint64 conflict_term = 4;
+  if (this->_internal_conflict_term() != 0) {
+    total_size += ::_pbi::WireFormatLite::UInt64SizePlusOne(this->_internal_conflict_term());
   }
 
   // bool success = 2;
@@ -1682,6 +1729,12 @@ void AppendEntriesReply::MergeImpl(::PROTOBUF_NAMESPACE_ID::Message& to_msg, con
 
   if (from._internal_term() != 0) {
     _this->_internal_set_term(from._internal_term());
+  }
+  if (from._internal_conflict_index() != 0) {
+    _this->_internal_set_conflict_index(from._internal_conflict_index());
+  }
+  if (from._internal_conflict_term() != 0) {
+    _this->_internal_set_conflict_term(from._internal_conflict_term());
   }
   if (from._internal_success() != 0) {
     _this->_internal_set_success(from._internal_success());

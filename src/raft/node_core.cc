@@ -332,6 +332,18 @@ m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntr
     // 检查日志状态
     if (!m_log->matchLog(entries.prev_log_index(), entries.prev_log_term())) {       // 日志匹配
         reply.set_success(false);
+        // 冲突提示：标准 Raft 做法，让 leader 一次跳过整段冲突，而不是逐格回退。
+        const uint64_t prev = entries.prev_log_index();
+        const uint64_t last = m_log->getLastLogIdx();
+        if (prev > last) {
+            reply.set_conflict_index(last + 1);     // 我方日志太短
+            reply.set_conflict_term(0);
+        } else {
+            const uint64_t t = m_log->getTermAt(prev).value_or(0);
+            const uint64_t first = m_log->findFirstIndexOfTerm(t, prev);
+            reply.set_conflict_index(first != 0 ? first : prev);
+            reply.set_conflict_term(t);
+        }
         co_return reply;
     }
 

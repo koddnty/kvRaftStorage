@@ -1081,6 +1081,8 @@ class AppendEntriesReply final :
 
   enum : int {
     kTermFieldNumber = 1,
+    kConflictIndexFieldNumber = 3,
+    kConflictTermFieldNumber = 4,
     kSuccessFieldNumber = 2,
   };
   // uint64 term = 1;
@@ -1090,6 +1092,24 @@ class AppendEntriesReply final :
   private:
   uint64_t _internal_term() const;
   void _internal_set_term(uint64_t value);
+  public:
+
+  // uint64 conflict_index = 3;
+  void clear_conflict_index();
+  uint64_t conflict_index() const;
+  void set_conflict_index(uint64_t value);
+  private:
+  uint64_t _internal_conflict_index() const;
+  void _internal_set_conflict_index(uint64_t value);
+  public:
+
+  // uint64 conflict_term = 4;
+  void clear_conflict_term();
+  uint64_t conflict_term() const;
+  void set_conflict_term(uint64_t value);
+  private:
+  uint64_t _internal_conflict_term() const;
+  void _internal_set_conflict_term(uint64_t value);
   public:
 
   // bool success = 2;
@@ -1110,6 +1130,8 @@ class AppendEntriesReply final :
   typedef void DestructorSkippable_;
   struct Impl_ {
     uint64_t term_;
+    uint64_t conflict_index_;
+    uint64_t conflict_term_;
     bool success_;
     mutable ::PROTOBUF_NAMESPACE_ID::internal::CachedSize _cached_size_;
   };
@@ -1917,6 +1939,46 @@ inline void AppendEntriesReply::_internal_set_success(bool value) {
 inline void AppendEntriesReply::set_success(bool value) {
   _internal_set_success(value);
   // @@protoc_insertion_point(field_set:craft.AppendEntriesReply.success)
+}
+
+// uint64 conflict_index = 3;
+inline void AppendEntriesReply::clear_conflict_index() {
+  _impl_.conflict_index_ = uint64_t{0u};
+}
+inline uint64_t AppendEntriesReply::_internal_conflict_index() const {
+  return _impl_.conflict_index_;
+}
+inline uint64_t AppendEntriesReply::conflict_index() const {
+  // @@protoc_insertion_point(field_get:craft.AppendEntriesReply.conflict_index)
+  return _internal_conflict_index();
+}
+inline void AppendEntriesReply::_internal_set_conflict_index(uint64_t value) {
+  
+  _impl_.conflict_index_ = value;
+}
+inline void AppendEntriesReply::set_conflict_index(uint64_t value) {
+  _internal_set_conflict_index(value);
+  // @@protoc_insertion_point(field_set:craft.AppendEntriesReply.conflict_index)
+}
+
+// uint64 conflict_term = 4;
+inline void AppendEntriesReply::clear_conflict_term() {
+  _impl_.conflict_term_ = uint64_t{0u};
+}
+inline uint64_t AppendEntriesReply::_internal_conflict_term() const {
+  return _impl_.conflict_term_;
+}
+inline uint64_t AppendEntriesReply::conflict_term() const {
+  // @@protoc_insertion_point(field_get:craft.AppendEntriesReply.conflict_term)
+  return _internal_conflict_term();
+}
+inline void AppendEntriesReply::_internal_set_conflict_term(uint64_t value) {
+  
+  _impl_.conflict_term_ = value;
+}
+inline void AppendEntriesReply::set_conflict_term(uint64_t value) {
+  _internal_set_conflict_term(value);
+  // @@protoc_insertion_point(field_set:craft.AppendEntriesReply.conflict_term)
 }
 
 // -------------------------------------------------------------------

@@ -108,6 +108,9 @@ public:
     [[nodiscard]] uint64_t getFirstIdx() const { return m_first_idx; }      // changed: 内存窗口起点
     [[nodiscard]] uint64_t getLastLogIdx() const { return m_last_log_idx; }
     [[nodiscard]] uint64_t getLastLogTerm() const { return m_last_log_term; }
+    // 冲突提示用：在 [first, from] 里找某个 term 的最后/第一个索引；找不到返回 0
+    uint64_t findLastIndexOfTerm(uint64_t term, uint64_t from);
+    uint64_t findFirstIndexOfTerm(uint64_t term, uint64_t from);
     [[nodiscard]] uint64_t getCommitIndex() const {return m_commit_idx;}
 
     [[nodiscard]] uint64_t getPersistIndex() const { return m_persist_idx; }

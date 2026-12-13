@@ -42,6 +42,9 @@ message AppendEntriesArgs {
 message AppendEntriesReply {
     uint64 term = 1;
     bool success = 2;
+    // 冲突提示：让 leader 一次跳到可对齐的位置，避免逐格回退
+    uint64 conflict_index = 3;   // follower 视角的冲突起点
+    uint64 conflict_term  = 4;   // 冲突处的任期（0 表示 follower 日志太短）
 }
 
 // 同步消息

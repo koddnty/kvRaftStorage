@@ -875,4 +875,28 @@ m_sylar::Task<bool> NodeLog::coFreeLogSeg(uint64_t to_idx) {
     co_return true;
 }
 
+
+uint64_t NodeLog::findLastIndexOfTerm(uint64_t term, uint64_t from) {
+    if (from > m_last_log_idx) { from = m_last_log_idx; }
+    for (uint64_t i = from; i >= m_first_idx && i > 0; --i) {
+        uint64_t t = 0;
+        if (!lookupTerm(i, t)) { break; }
+        if (t == term) { return i; }
+        if (t < term) { break; }        // term 单调不减，再往前不会有
+    }
+    return 0;
+}
+
+uint64_t NodeLog::findFirstIndexOfTerm(uint64_t term, uint64_t from) {
+    if (from > m_last_log_idx) { from = m_last_log_idx; }
+    uint64_t first = 0;
+    for (uint64_t i = from; i >= m_first_idx && i > 0; --i) {
+        uint64_t t = 0;
+        if (!lookupTerm(i, t)) { break; }
+        if (t != term) { break; }
+        first = i;
+        if (i == 1) { break; }
+    }
+    return first;
+}
 }   // namespace craft
