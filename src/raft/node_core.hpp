@@ -9,9 +9,12 @@
 #include "types.pb.h"
 #include "monitor/status_types.hpp"
 #include "state.hpp"
+#include "raft_types.hpp"
 
 namespace craft {
+class CraftTask;
 class AppendEntriesTask;
+class RaftNodeClient;
 // 节点总控 ----------------------------------------
 class RaftNodeCore : public std::enable_shared_from_this<RaftNodeCore> {
 public:
@@ -31,98 +34,132 @@ public:
         Other               // 其他
     };
 
-    friend AppendEntriesTask;
+    friend class CraftTask;
+    friend class AppendEntriesTask;
+    friend class RaftNodeClient;
 
-    // 流程控制，函数没有经过锁保护，请调用时保证
+    // 生命周期
     /**
-     * @brief 初始化节点数据,初始化节点选举定时器和leader定时器,初始化rpc方法
+     * @brief 初始化节点状态、日志、RPC 客户端和 RPC 路由。
+     * @param define 集群节点与地址配置。
+     * @param node_id 当前节点 ID。
+     * @param log_path 日志存储根目录。
      */
-    m_sylar::Task<void> init(craft::RPC::RpcDefine& define, int node_id, const std::string& log_path);
-    void start();               // 启动rpc(若未启动则无法完成其他通信依赖操作)
+    m_sylar::Task<void> init(craft::RPC::RpcDefine& define, NodeId node_id, const std::string& log_path);
+    void start();  // 启动 RPC 服务。
+
+    /** @brief 停止节点的 RPC 服务和后台任务。 */
     m_sylar::Task<void> stop();
 
-    // 失败0， 成功返回持久化的日志索引
-    // require_leader：锁内再确认一次身份，避免"锁外检查通过→拿到锁时已降级"的 TOCTOU
-    m_sylar::Task<uint64_t> appendLog(const std::string& cmd, bool require_leader = false);
+    // 日志和状态变更
+    /**
+     * @brief 追加一条日志，并在需要时确认当前节点仍是 Leader。
+     * @param cmd 要追加的状态机命令。
+     * @param require_leader 是否在持锁后再次确认 Leader 身份。
+     * @return 追加成功返回持久化日志索引，失败返回 0。
+     */
+    m_sylar::Task<LogIndex> appendLog(const std::string& cmd, bool require_leader = false);
 
-    // 选举请求处理
-    m_sylar::Task<void> handleRequestVote(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);            // 投票给其他人，未在term内投票且对方符合资质
-    // log处理
-    m_sylar::Task<void> handleAppendEntries(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);            // 投票给其他人，未在term内投票且对方符合资质
-    // 日志状态请求处理
-    m_sylar::Task<void> handleLogState(std::shared_ptr<RPC::Request> req, RPC::RPCSession::ptr session);
+    /** @brief 将节点切换为 Follower，并使旧 Leader 任务失效。 */
+    m_sylar::Task<bool> becomeFollower(Term term);
+    /** @brief 开始新一轮选举并切换为 Candidate。 */
+    m_sylar::Task<bool> becomeCandidate();
+    /** @brief 在赢得选举后切换为 Leader。 */
+    m_sylar::Task<bool> becomeLeader();
 
-    // 状态函数
-    [[nodiscard]] NodeState::State getState() const {return m_state->getState();}
-    [[nodiscard]] NodeState::ptr getNodeState() const {return m_state;}
-    [[nodiscard]] RPC::RPCClient::ptr getClient() const {return m_mgr->getClient();}
-    [[nodiscard]] RPC::RPCServer::ptr getServer() const {return m_mgr->getServer();}
-    // 当前 leader（-1 = 未知），供 put/get 转发使用
-    [[nodiscard]] int getLeaderId() const {return m_leader_id.load(std::memory_order_acquire);}
-    [[nodiscard]] m_sylar::Task<uint64_t> getLastLogIdx();        // 取最后一条日志索引
-    [[nodiscard]] Controller::ptr getController() const {return m_controller;}
+    // RPC 请求处理
+    /** @brief 处理来自其他节点的投票请求。 */
+    m_sylar::Task<void> handleRequestVote(std::shared_ptr<RPC::Request> req,
+                                           RPC::RPCSession::ptr session);
+    /** @brief 处理 AppendEntries 请求并串行修改本地日志状态。 */
+    m_sylar::Task<void> handleAppendEntries(std::shared_ptr<RPC::Request> req,
+                                             RPC::RPCSession::ptr session);
+    /** @brief 处理对端日志状态查询请求。 */
+    m_sylar::Task<void> handleLogState(std::shared_ptr<RPC::Request> req,
+                                       RPC::RPCSession::ptr session);
 
-    m_sylar::Task<void> setPeerLogState(int id, uint64_t last_index, uint64_t last_term);
-
-    [[nodiscard]] size_t getNodeCount() const {return m_node_count;}
-    [[nodiscard]] NodeLog::ptr getNodeLog() const {return m_log;}
-    [[nodiscard]] int getId() const {return m_id; }
-
-    // 节点数据获取
-    m_sylar::Task<craft::web::NodeView> statusView();
-
-    // 选举时间状态统一放 core，外壳只读取/刷新
-    [[nodiscard]] bool electionTimeout(uint64_t now) const {
-        return now - m_recent_leader_heart.load(std::memory_order_relaxed) > m_election_interval_time;
-    }
-    void renewElectionDeadline(uint64_t now, uint64_t interval_ms) {
+    // 节点状态设置
+    void renewElectionDeadline(TimestampMs now, TimestampMs interval_ms) {
         m_recent_leader_heart.store(now, std::memory_order_relaxed);
         m_election_interval_time = interval_ms;
+    }  // 刷新选举截止时间。
+
+    // 节点状态查询
+    [[nodiscard]] m_sylar::Task<craft::web::NodeView> statusView();
+    [[nodiscard]] m_sylar::Task<LogIndex> getLastLogIdx();  // 获取最后一条日志索引。
+    [[nodiscard]] NodeState::State getState() const { return m_state->getState(); }  // 获取节点角色。
+    [[nodiscard]] NodeState::ptr getNodeState() const { return m_state; }  // 获取节点状态对象。
+    [[nodiscard]] RPC::RPCClient::ptr getClient() const { return m_mgr->getClient(); }  // 获取 RPC 客户端。
+    [[nodiscard]] RPC::RPCServer::ptr getServer() const { return m_mgr->getServer(); }  // 获取 RPC 服务端。
+    [[nodiscard]] NodeId getLeaderId() const { return m_leader_id.load(std::memory_order_acquire); }  // 获取当前 Leader ID。
+    [[nodiscard]] NodeCount getNodeCount() const { return m_node_count; }  // 获取集群节点数。
+    [[nodiscard]] NodeLog::ptr getNodeLog() const { return m_log; }  // 获取日志对象。
+    [[nodiscard]] NodeId getId() const { return m_id; }  // 获取当前节点 ID。
+    [[nodiscard]] bool electionTimeout(TimestampMs now) const {  // 判断是否超过选举超时。
+        return now - m_recent_leader_heart.load(std::memory_order_relaxed) > m_election_interval_time;
     }
 
 protected:
-    // 心跳处理，由appendEntries路由到此
+    // 任务控制状态查询
+    [[nodiscard]] LeaderEpoch getLeaderEpoch() const {
+        return m_leader_epoch.load(std::memory_order_acquire);
+    }  // 获取 Leader 任务世代。
+    [[nodiscard]] bool isLeaderEpoch(Term term, LeaderEpoch epoch) const {
+        return m_state->getState() == NodeState::State::Leader
+            && m_state->getTerm() == term
+            && getLeaderEpoch() == epoch;
+    }  // 判断任务是否仍属于当前 Leader 世代。
+
+    [[nodiscard]] Controller::ptr getController() const { return m_controller; }  // 获取状态控制器。
+
+    // Peer 状态同步
+    /** @brief 写入对端日志状态，并校验 Leader 世代仍然有效。 */
+    m_sylar::Task<void> setPeerLogState(NodeId id, LogIndex last_index, Term last_term,
+                                        LeaderEpoch expected_leader_epoch = 0);
+
+    /** @brief 获取指定 Peer 的网络 RPC 锁。 */
+    m_sylar::Task<void> acquirePeerRpc(NodeId id);
+    void releasePeerRpc(NodeId id);  // 释放指定 Peer 的网络 RPC 锁。
+    ReplicationSeq beginPeerReplication(NodeId id);  // 开始指定 Peer 的新复制世代。
+    [[nodiscard]] ReplicationSeq getPeerReplicationSeq(NodeId id) const;  // 获取指定 Peer 的复制序号。
+    [[nodiscard]] bool isPeerReplicationCurrent(NodeId id, ReplicationSeq seq) const;  // 检查复制序号是否仍有效。
+
+    // 核心状态修改
+    /** @brief 校验心跳任期并生成 AppendEntries 响应。 */
     m_sylar::Task<AppendEntriesReply> handleHeartBeat(const AppendEntriesArgs& entry);
-    // 更新某个 peer 的复制进度（调用方持有 Controller 锁）。
-    // state=Ready 表示已追平 leader，Init 表示还需要补日志。
-    void setPeerProgress(int id, uint64_t last_index, uint64_t last_term,
-                         uint64_t next_index, uint64_t match_index, PeerState::State state);
+    /** @brief 更新 Peer 复制进度；调用方必须持有 Controller 锁。 */
+    void setPeerProgress(NodeId id, LogIndex last_index, Term last_term,
+                         LogIndex next_index, LogIndex match_index, PeerState::State state);
 
-    // 数据获取, 需要持锁
-    [[nodiscard]] uint64_t getPeerNextIndex(int id) const;
-    [[nodiscard]] uint64_t getPeerMatchIndex(int id) const;
-    [[nodiscard]] uint64_t getPeerLastLogIndex(int id) const;
-    [[nodiscard]] uint64_t getPeerLastLogTerm(int id) const;
-
-public:
-    m_sylar::Task<bool>  becomeFollower(uint64_t term);
-    m_sylar::Task<bool>  becomeCandidate();
-    m_sylar::Task<bool>  becomeLeader();
+    // Peer 状态查询；调用方必须持有 Controller 锁。
+    [[nodiscard]] LogIndex getPeerNextIndex(NodeId id) const;  // 获取 Peer 的 nextIndex。
+    [[nodiscard]] LogIndex getPeerMatchIndex(NodeId id) const;  // 获取 Peer 的 matchIndex。
+    [[nodiscard]] LogIndex getPeerLastLogIndex(NodeId id) const;  // 获取 Peer 的最后日志索引。
+    [[nodiscard]] Term getPeerLastLogTerm(NodeId id) const;  // 获取 Peer 的最后日志任期。
 
 
 private:
     m_sylar::CoMutex m_mutex;       // 资源锁
 
-
-    int m_id {-1};                                                              // 节点id
+    NodeId m_id {-1};                                                           // 节点 ID。
     NodeState::ptr m_state;
     NodeLog::ptr m_log;      // 日志记录
-    size_t m_node_count {0};                                                    // 总节点数目
+    NodeCount m_node_count {0};                                                 // 总节点数。
     std::atomic<int> m_rpc_state {0};           // -1 错误, 0 未初始化， 1 未开始， 2 已启动， 3 stop
     craft::RPCManager* m_mgr {nullptr};
     std::vector<PeerState> m_peers_state;      // 对端节点状态
+    // 每个 Peer 一把网络阶段的串行锁：不同 Peer 可以并行，同一 Peer 不交错发送请求。
+    std::vector<std::shared_ptr<m_sylar::CoMutex>> m_peer_rpc_mutexes;
 
 
     // 控制器
     Controller::ptr m_controller = std::make_shared<Controller>(m_mutex);
 
     // 选举时间状态（外壳通过 electionTimeout / renewElectionDeadline 访问）
-    uint64_t m_election_interval_time {0};
-    std::atomic<uint64_t> m_recent_leader_heart {0};
-    std::atomic<int> m_leader_id {-1};                  // 当前 leader 的 id
-
-
-
+    TimestampMs m_election_interval_time {0};
+    std::atomic<TimestampMs> m_recent_leader_heart {0};
+    std::atomic<NodeId> m_leader_id {-1};               // 当前 Leader 的 ID。
+    std::atomic<LeaderEpoch> m_leader_epoch {0};      // 失去 Leader 身份后使旧任务失效。
 };
 
 

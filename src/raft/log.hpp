@@ -9,6 +9,7 @@
 #include <coroutine/coro20/ioManager.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "raft_types.hpp"
 /**
  *   raft日志管理模块
 */
@@ -46,11 +47,11 @@ inline constexpr uint32_t kMaxRecordBytes = 64u * 1024 * 1024;
 // 文件头元信息
 struct LogFileMeta {
     uint32_t header_size {kLogHeaderSize};      // 记录区起始偏移
-    uint64_t base_idx {0};                      // 本文件第一条日志的全局索引
-    uint64_t entry_count {0};                   // 本文件当前日志条数
+    LogIndex base_idx {0};                      // 本文件第一条日志的全局索引。
+    LogCount entry_count {0};                   // 本文件当前日志条数。
 
     // 本文件最后一条日志的全局索引
-    [[nodiscard]] uint64_t lastIdx() const { return base_idx + entry_count - 1; }
+    [[nodiscard]] LogIndex lastIdx() const { return base_idx + entry_count - 1; }
     [[nodiscard]] bool empty() const { return entry_count == 0; }
 };
 
@@ -64,14 +65,14 @@ public:
         Create      // 未找到元信息，创建新的（全新节点：term=0, voted_for=-1）
     };
 
-    m_sylar::Task<State> load(int id, const std::string& dir, const std::string& name = "state_meta.ras");         // 加载meta信息, 实际名称 {id}_{name}
+    m_sylar::Task<State> load(NodeId id, const std::string& dir, const std::string& name = "state_meta.ras");  // 加载状态元信息。
     m_sylar::Task<m_sylar::IOState> save();     // 原子落盘：写 .tmp → fdatasync → rename → fsync(dir)
 
-    void setCurrentTerm (const uint64_t current_term) {m_meta.set_current_term(current_term); }
-    void setVotedFor (const int64_t voted_for) {m_meta.set_voted_for(voted_for); }
+    void setCurrentTerm(Term current_term) { m_meta.set_current_term(current_term); }
+    void setVotedFor(NodeId voted_for) { m_meta.set_voted_for(voted_for); }
 
-    [[nodiscard]] uint64_t getCurrentTerm() const {return m_meta.current_term(); }
-    [[nodiscard]] int64_t getVotedFor() const {return m_meta.voted_for(); }
+    [[nodiscard]] Term getCurrentTerm() const { return m_meta.current_term(); }
+    [[nodiscard]] NodeId getVotedFor() const { return m_meta.voted_for(); }
 
 private:
     PersistentState m_meta;
@@ -85,75 +86,75 @@ public:
 
     // changed: 需要 node_id 定位 {node_id}_{begin_idx}.seg；dir 指定段文件目录（不存在会自动递归创建）
     //   日志为空（全新节点）时，会把索引 0 初始化为哨兵条目（term=0、空命令），真实日志从 1 开始
-    m_sylar::Task<m_sylar::IOState> init(int node_id, const std::string& dir = ".");   // 初始化：扫段、修尾部、加载最后一段
-    m_sylar::Task<m_sylar::IOState> coLoadLogSeg(uint64_t to_idx);      // 把内存窗口向前扩展到包含 to_idx
-    m_sylar::Task<bool> coFreeLogSeg(uint64_t to_idx);                  // 释放内存窗口 [first_idx, to_idx]
+    m_sylar::Task<m_sylar::IOState> init(NodeId node_id, const std::string& dir = ".");  // 初始化日志。
+    m_sylar::Task<m_sylar::IOState> coLoadLogSeg(LogIndex to_idx);  // 扩展内存窗口至指定索引。
+    m_sylar::Task<bool> coFreeLogSeg(LogIndex to_idx);  // 释放指定索引以前的内存窗口。
 
 
     void appendLog(const LogEntry& entry);                                      // 添加日志, 推动log_idx
     // 日志复制: 持久(落盘)化索引idx的log,幂等, idx前必须全部落盘否则返回failed,若超过当前日志分片最大值，创建新分片，加载新fd。
-    m_sylar::IOState persistLog(uint64_t idx);
+    m_sylar::IOState persistLog(LogIndex idx);
     // 日志复制: 提交log(不落盘),需要确保可commit,idx前必须全部提交
-    bool commitLog(uint64_t idx);               // 提交最后一条持久化为提交日志， 推动commit_idx, false：提交失败，true：成功或已经提交
+    bool commitLog(LogIndex idx);  // 提交日志并推进 commitIndex。
     // 日志复制: 检查前一个位置是否符合term条件以新增一个log
-    [[nodiscard]] bool matchLog(uint64_t prev_log_index, uint64_t prev_log_term) const;
+    [[nodiscard]] bool matchLog(LogIndex prev_log_index, Term prev_log_term) const;
     // 日志冲突: 从index处截断未提交日志，若日志已提交，返回失败。
-    m_sylar::IOState truncateFrom(uint64_t index);
+    m_sylar::IOState truncateFrom(LogIndex index);
     // 获取索引日志的term（内存优先，窗口外读盘；取不到 nullopt）
-    std::optional<uint64_t> getTermAt(uint64_t idx);
+    std::optional<Term> getTermAt(LogIndex idx);
     // 内存窗口内直接拷；窗口外按段顺序扫描读盘（不加载进 NodeLog）。idx > last ⇒ 空结果。
-    std::deque<LogEntry> getEntriesFrom(uint64_t idx, int32_t count);
+    std::deque<LogEntry> getEntriesFrom(LogIndex idx, int32_t count);
 
 
-    [[nodiscard]] uint64_t getFirstIdx() const { return m_first_idx; }      // changed: 内存窗口起点
-    [[nodiscard]] uint64_t getLastLogIdx() const { return m_last_log_idx; }
-    [[nodiscard]] uint64_t getLastLogTerm() const { return m_last_log_term; }
+    [[nodiscard]] LogIndex getFirstIdx() const { return m_first_idx; }  // 获取内存窗口起点。
+    [[nodiscard]] LogIndex getLastLogIdx() const { return m_last_log_idx; }  // 获取最后日志索引。
+    [[nodiscard]] Term getLastLogTerm() const { return m_last_log_term; }  // 获取最后日志任期。
     // 冲突提示用：在 [first, from] 里找某个 term 的最后/第一个索引；找不到返回 0
-    uint64_t findLastIndexOfTerm(uint64_t term, uint64_t from);
-    uint64_t findFirstIndexOfTerm(uint64_t term, uint64_t from);
-    [[nodiscard]] uint64_t getCommitIndex() const {return m_commit_idx;}
+    LogIndex findLastIndexOfTerm(Term term, LogIndex from);
+    LogIndex findFirstIndexOfTerm(Term term, LogIndex from);
+    [[nodiscard]] LogIndex getCommitIndex() const { return m_commit_idx; }  // 获取提交索引。
 
-    [[nodiscard]] uint64_t getPersistIndex() const { return m_persist_idx; }
+    [[nodiscard]] LogIndex getPersistIndex() const { return m_persist_idx; }
     [[nodiscard]] std::size_t getSegCount() const { return m_segs.size(); }   // changed: 监控用
     [[nodiscard]] int getFd() const { return m_fd; }
 
     // 检查logentry是否能进行日志复制
-    [[nodiscard]] bool checkLastLog(uint64_t term, uint64_t idx) const;
+    [[nodiscard]] bool checkLastLog(Term term, LogIndex idx) const;
 
 protected:
-    void setCommitIndex(const uint64_t idx) {m_commit_idx = idx; }
+    void setCommitIndex(LogIndex idx) { m_commit_idx = idx; }
 
 private:
     // changed: 段表 + 段内读写工具
     struct SegInfo {
-        uint64_t base_idx {0};                  // 本段第一条日志的全局索引
-        uint64_t entry_count {0};               // 本段有效条数（读出来并修复过尾部）
+        LogIndex base_idx {0};                  // 本段第一条日志的全局索引。
+        LogCount entry_count {0};               // 本段有效条数。
         std::string path;                       // 段文件路径
-        [[nodiscard]] uint64_t lastIdx() const { return base_idx + entry_count - 1; }
+        [[nodiscard]] LogIndex lastIdx() const { return base_idx + entry_count - 1; }
         [[nodiscard]] bool empty() const { return entry_count == 0; }
     };
 
-    [[nodiscard]] std::string segPath(uint64_t base_idx) const;
-    [[nodiscard]] const SegInfo* findSeg(uint64_t idx) const;
-    bool readSegEntries(const SegInfo& seg, std::vector<LogEntry>& out, uint64_t& valid) const;
-    bool readEntryAt(uint64_t idx, LogEntry& out) const;
-    bool lookupTerm(uint64_t idx, uint64_t& term) const;            // changed: 供 const 的 matchLog 用
+    [[nodiscard]] std::string segPath(LogIndex base_idx) const;
+    [[nodiscard]] const SegInfo* findSeg(LogIndex idx) const;
+    bool readSegEntries(const SegInfo& seg, std::vector<LogEntry>& out, LogCount& valid) const;
+    bool readEntryAt(LogIndex idx, LogEntry& out) const;
+    bool lookupTerm(LogIndex idx, Term& term) const;
     m_sylar::IOState ensureWriteFd();
-    m_sylar::IOState createSeg(uint64_t base_idx);
+    m_sylar::IOState createSeg(LogIndex base_idx);
     m_sylar::IOState flushWriteSeg(bool sync_data);
 
-    int m_node_id {-1};             // changed: 段文件命名用
+    NodeId m_node_id {-1};          // 段文件命名用。
     std::string m_dir {"."};        // changed: 段文件所在目录（init 时确定，segPath 用它拼路径）
-    uint64_t m_first_idx {0};       // changed: 内存窗口首条索引；日志为空时窗口为 [0,0]（索引 0 是哨兵条目）
+    LogIndex m_first_idx {0};       // 内存窗口首条索引。
     int m_fd {-1};                  // changed: 原来是 vector<int>，但 getFd() 返回 int；当前只保留写入段 fd
     std::vector<SegInfo> m_segs;    // changed: 段表，按 base_idx 升序
 
     // 日志信息管理
     std::deque<LogEntry> m_log_entries;
-    uint64_t m_last_log_term {0};                                       // 全局最后一条日志的 term
-    uint64_t m_last_log_idx {0};                                        // 全局最后一条日志的索引（绝对）
-    uint64_t m_persist_idx {0};                                        // 已落盘位点：<= 它的日志都已 fsync
-    uint64_t m_commit_idx{0};                                         // 已提交位点（仅内存，重启由 leader 重新告知）
+    Term m_last_log_term {0};                                          // 全局最后一条日志的任期。
+    LogIndex m_last_log_idx {0};                                       // 全局最后一条日志的索引。
+    LogIndex m_persist_idx {0};                                       // 已落盘位点。
+    LogIndex m_commit_idx {0};                                         // 已提交位点。
 };
 
 }

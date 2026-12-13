@@ -29,7 +29,7 @@ std::ostream& operator<<(std::ostream& os, const NodeState& p) {
 
 
 
-m_sylar::Task<void> NodeState::init(int id, size_t node_count, const std::string& log_path) {
+m_sylar::Task<void> NodeState::init(NodeId id, NodeCount node_count, const std::string& log_path) {
     m_id = id;
     m_votes.resize(node_count, 0);
 
@@ -48,7 +48,7 @@ m_sylar::Task<void> NodeState::init(int id, size_t node_count, const std::string
     M_SYLAR_LOG_INFO(g_logger) << "NodeState 初始化成功";
 }
 
-m_sylar::Task<bool> NodeState::becomeFollower(uint64_t term) {
+m_sylar::Task<bool> NodeState::becomeFollower(Term term) {
     if (term < m_term) {
         M_SYLAR_LOG_ERROR(g_logger) << "变为follower时term减小";
         co_return false;
@@ -81,7 +81,7 @@ m_sylar::Task<bool>  NodeState::becomeCandidate() {
 
     m_term++;
     // 重置投票列表
-    for (unsigned long & m_vote : m_votes) {
+    for (uint8_t& m_vote : m_votes) {
         m_vote = 0;
     }
     m_votes[m_id] = 1;
@@ -120,7 +120,7 @@ m_sylar::Task<bool>  NodeState::becomeLeader() {
 
 
 // 从id节点获得了一票
-NodeState::VoteState NodeState::gainVote(int id, size_t term) {
+NodeState::VoteState NodeState::gainVote(NodeId id, Term term) {
     if (term != m_term || m_node_state.load(std::memory_order_acquire) != State::Candidate) {
         return VoteState::FAILED;
     }
@@ -139,7 +139,10 @@ NodeState::VoteState NodeState::gainVote(int id, size_t term) {
 }
 
 
-m_sylar::Task<NodeState::VoteState> NodeState::castVote(int id, size_t term, const NodeLog& log, size_t last_log_index, size_t last_log_term) {
+m_sylar::Task<NodeState::VoteState> NodeState::castVote(NodeId id, Term term,
+                                                        const NodeLog& log,
+                                                        LogIndex last_log_index,
+                                                        Term last_log_term) {
     if (term < m_term) {
         co_return VoteState::FAILED;
     }

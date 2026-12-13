@@ -27,23 +27,26 @@ m_sylar::Task<void> CraftTask::run(std::shared_ptr<std::string> req, std::shared
 }
 
 // 解锁任务队列-执行网络IO-检查状态-继续任务/返回状态
-m_sylar::Task<std::vector<uint64_t>> CraftTask::call(const std::string service, const std::string method,
-                        std::shared_ptr<std::string> req, std::vector<std::shared_ptr<std::string>>& resp) {
-    auto peers = std::vector<size_t>(m_node->getNodeCount());
-    for (int i = 0; i < peers.size(); i++) {
+m_sylar::Task<std::vector<NodeId>> CraftTask::call(const std::string service, const std::string method,
+                                                   std::shared_ptr<std::string> req,
+                                                   std::vector<std::shared_ptr<std::string>>& resp) {
+    auto peers = std::vector<NodeId>(m_node->getNodeCount());
+    for (NodeId i = 0; i < static_cast<NodeId>(peers.size()); i++) {
         peers[i] = i;
     }
     co_return co_await call(service, method, req, resp, peers);
 }
 
-m_sylar::Task<std::vector<uint64_t>> CraftTask::call(const std::string service, const std::string method,
-                        std::shared_ptr<std::string> req, std::vector<std::shared_ptr<std::string>>& resp, const std::vector<uint64_t>& peers) {
+m_sylar::Task<std::vector<NodeId>> CraftTask::call(const std::string service, const std::string method,
+                                                   std::shared_ptr<std::string> req,
+                                                   std::vector<std::shared_ptr<std::string>>& resp,
+                                                   const std::vector<NodeId>& peers) {
     // 存储当前状态
     storeState(m_node);
     // 状态解锁
     co_await m_node->getController()->release();
     // 执行IO操作 TODO升级为并发请求
-    std::vector<uint64_t> result;
+    std::vector<NodeId> result;
     resp.resize(m_node->getNodeCount());
     for (auto& r : resp) {
         if (!r) { r = std::make_shared<std::string>(); }    // ← 出参必须先分配
@@ -54,7 +57,18 @@ m_sylar::Task<std::vector<uint64_t>> CraftTask::call(const std::string service, 
             continue;
         }
 
+        // 同一个 Peer 的网络请求串行执行；不同 Peer 仍可由各自的锁并行。
+        // Leader 任务退台后，旧任务在真正发包前会被 Epoch 栅栏拦截。
+        if (!canIssueRpc(m_node, static_cast<int>(node_id))) {
+            break;
+        }
+        co_await m_node->acquirePeerRpc(static_cast<int>(node_id));
+        if (!canIssueRpc(m_node, static_cast<int>(node_id))) {
+            m_node->releasePeerRpc(static_cast<int>(node_id));
+            break;
+        }
         RPC::CallState st = co_await m_node->getClient()->call(node_id, service, method, req, resp[node_id]);
+        m_node->releasePeerRpc(static_cast<int>(node_id));
         if (st != RPC::CallState::SUCCESS) {
             M_SYLAR_LOG_DEBUG(g_logger) << "和节点 " << node_id << " 通信发生错误: " << (uint64_t)st;
             continue;
@@ -147,7 +161,7 @@ m_sylar::Task<void> ElectionTask::task(RaftNodeCore::ptr node, std::shared_ptr<s
     }
 
     // 投票结果完成
-    if (node->getNodeState()->getVoteCount() * 2 > node->getNodeState()->getNodeCount()) {
+    if (static_cast<NodeCount>(node->getNodeState()->getVoteCount()) * 2 > node->getNodeState()->getNodeCount()) {
         co_await node->becomeLeader();
     }
     // 同步状态信息
@@ -164,10 +178,10 @@ m_sylar::Task<void> ElectionTask::complete(RaftNodeCore::ptr node, TaskState sta
 
 
 // ========================================
-AppendEntriesTask::AppendEntriesTask(const std::shared_ptr<RaftNodeCore>& node, uint64_t begin, uint64_t count) :
+AppendEntriesTask::AppendEntriesTask(const std::shared_ptr<RaftNodeCore>& node, LogIndex begin, LogCount count) :
     CraftTask(node), m_begin(begin), m_count(count) {
     m_targets.resize(node->getNodeCount());
-    for (int i = 0; i < m_targets.size(); i++) {
+    for (NodeId i = 0; i < static_cast<NodeId>(m_targets.size()); i++) {
         m_targets[i] = i;
     }
     m_peer_state.assign(node->getNodeCount(), PeerState::Pending);
@@ -175,16 +189,36 @@ AppendEntriesTask::AppendEntriesTask(const std::shared_ptr<RaftNodeCore>& node, 
 
 bool AppendEntriesTask::storeState(std::shared_ptr<RaftNodeCore> node) {
     m_term = node->getNodeState()->getTerm();
+    m_leader_epoch = node->getLeaderEpoch();
     m_state = node->getNodeState()->getState();
     return true;
 }
 
 CraftTask::TaskState AppendEntriesTask::checkState(std::shared_ptr<RaftNodeCore> node) {
-    if (m_term == node->getNodeState()->getTerm() &&
-        m_state == node->getNodeState()->getState()) {
-        return TaskState::SUCCESS;
+    if (m_term != node->getNodeState()->getTerm()
+        || m_state != node->getNodeState()->getState()
+        || m_leader_epoch != node->getLeaderEpoch()) {
+        return TaskState::CHANGED;
     }
-    return TaskState::CHANGED;
+    for (auto id : m_targets) {
+        if (static_cast<int>(id) == node->getId()) { continue; }
+        if (id < 0 || static_cast<size_t>(id) >= m_peer_seq.size() ||
+            !node->isPeerReplicationCurrent(static_cast<int>(id), m_peer_seq[id])) {
+            return TaskState::CHANGED;
+        }
+    }
+    return TaskState::SUCCESS;
+}
+
+bool AppendEntriesTask::canIssueRpc(const std::shared_ptr<RaftNodeCore>& node,
+                                    int peer_id) const {
+    if (!node->isLeaderEpoch(m_term, m_leader_epoch)) {
+        return false;
+    }
+    if (peer_id < 0 || static_cast<size_t>(peer_id) >= m_peer_seq.size()) {
+        return false;
+    }
+    return node->isPeerReplicationCurrent(peer_id, m_peer_seq[peer_id]);
 }
 
 m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
@@ -212,6 +246,14 @@ m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
 
     const size_t n = node->getNodeCount();
     const int self = node->getId();
+
+    // 为本轮涉及的每个 Peer 创建一个复制世代号。后启动的新任务会使旧任务的
+    // 响应失效；旧任务即使已经在网络中，也不能再覆盖新的 next/match 进度。
+    m_peer_seq.assign(n, 0);
+    for (auto id : m_targets) {
+        if (static_cast<int>(id) == self) { continue; }
+        m_peer_seq[id] = node->beginPeerReplication(static_cast<int>(id));
+    }
 
     // 每个节点的 nextIndex / matchIndex：优先用节点上维护的进度。
     // 进度由 leader 当选后 refreshPeerStates() 和对端 announce 得到，
@@ -289,8 +331,8 @@ m_sylar::Task<void> AppendEntriesTask::task(RaftNodeCore::ptr node,
 // 也符合 Raft 常见的 batch 上限做法。
 static constexpr uint64_t kMaxEntriesPerBatch = 128;
 
-m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_t from,
-                                                 uint64_t last, bool withEntries) {
+m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, LogIndex from,
+                                                 LogIndex last, bool withEntries) {
     const uint64_t prev = (from == 0) ? 0 : from - 1;
 
     AppendEntriesArgs args;
@@ -314,6 +356,20 @@ m_sylar::Task<bool> AppendEntriesTask::sendBatch(RaftNodeCore::ptr node, uint64_
 
     auto successed = co_await call("craft", "appendEntries", req_bytes, resp_bytes, m_batch);
     if (!getValid()) {                 // 放锁期间 term/角色变了
+        // 任务本身已经失效时，不能再更新 next/match/commit；但是对端返回的
+        // 更高任期仍然是 Raft 必须处理的控制信息，不能因为任务失效而丢弃。
+        for (auto id : successed) {
+            if (static_cast<int>(id) == node->getId() || static_cast<size_t>(id) >= resp_bytes.size()
+                || !resp_bytes[id]) {
+                continue;
+            }
+            AppendEntriesReply reply;
+            if (!reply.ParseFromString(*resp_bytes[id])) { continue; }
+            if (reply.term() > node->getNodeState()->getTerm()) {
+                co_await node->becomeFollower(reply.term());
+                break;
+            }
+        }
         m_code = State::Failed;
         co_return false;
     }
@@ -399,23 +455,31 @@ m_sylar::Task<void> AppendEntriesTask::complete(std::shared_ptr<RaftNodeCore> no
     co_return;
 }
 
-void AppendEntriesTask::setTarget(const std::vector<uint64_t>& peers) {
+void AppendEntriesTask::setTarget(const std::vector<NodeId>& peers) {
     m_targets = peers;
 }
 
-void AppendEntriesTask::markPeer(uint64_t id, PeerState st) {
-    if (id < m_peer_state.size()) { m_peer_state[id] = st; }
+void AppendEntriesTask::markPeer(NodeId id, PeerState st) {
+    if (id >= 0 && static_cast<size_t>(id) < m_peer_state.size()) { m_peer_state[id] = st; }
 }
 
 
 // 复制失败时直接问对端要日志状态：
 // 一次 RPC 就能把 nextIndex 对齐到真实位置，替代盲目逐格回退。
-m_sylar::Task<uint64_t> AppendEntriesTask::refreshPeer(RaftNodeCore::ptr node, int id) {
+m_sylar::Task<LogIndex> AppendEntriesTask::refreshPeer(RaftNodeCore::ptr node, NodeId id) {
+    if (!canIssueRpc(node, id)) { co_return 0; }
+    co_await node->acquirePeerRpc(id);
+    if (!canIssueRpc(node, id)) {
+        node->releasePeerRpc(id);
+        co_return 0;
+    }
     auto req_bytes  = std::make_shared<std::string>();
     auto resp_bytes = std::make_shared<std::string>();
 
     auto cs = co_await node->getClient()->call(id, "craft", "logState", req_bytes, resp_bytes);
+    node->releasePeerRpc(id);
     if (cs != RPC::CallState::SUCCESS) { co_return 0; }
+    if (!canIssueRpc(node, id)) { co_return 0; }
 
     craft::LogState st;
     if (!st.ParseFromString(*resp_bytes)) { co_return 0; }

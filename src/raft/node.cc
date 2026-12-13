@@ -32,7 +32,7 @@ static uint64_t getRandFollowerElectionTimeMs() {
 
 
 
-m_sylar::Task<void> RaftNodeClient::init(craft::RPC::RpcDefine& define, int node_id, const std::string& log_path) {
+m_sylar::Task<void> RaftNodeClient::init(craft::RPC::RpcDefine& define, NodeId node_id, const std::string& log_path) {
     // 先初始化 core（日志/状态/RPC），再建定时器
     co_await m_node->init(define, node_id, log_path);
 
@@ -78,7 +78,7 @@ m_sylar::Task<void> RaftNodeClient::init(craft::RPC::RpcDefine& define, int node
 
 // 把 put 组装成日志命令（Command{put}）
 static std::string encodePutCommand(const std::string& key, const std::string& value,
-                                    uint64_t client_id, uint64_t seq) {
+                                    ClientId client_id, ClientRequestSeq seq) {
     craft::Command cmd;
     auto* p = cmd.mutable_put();
     p->set_client_id(client_id);
@@ -91,7 +91,7 @@ static std::string encodePutCommand(const std::string& key, const std::string& v
 // 只在本节点是 leader 时调用：追加 -> 复制 -> 等提交
 m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::localPut(const std::string& key,
                                                                  const std::string& value,
-                                                                 uint64_t client_id, uint64_t seq) {
+                                                                 ClientId client_id, ClientRequestSeq seq) {
     PutResult r;
     if (m_node->getState() != NodeState::State::Leader) {
         r.state = AppendEntriesTask::State::BadState;
@@ -99,7 +99,7 @@ m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::localPut(const std::str
     }
 
     const std::string cmd = encodePutCommand(key, value, client_id, seq);
-    const uint64_t idx = co_await m_node->appendLog(cmd, /*require_leader=*/true);
+    const LogIndex idx = co_await m_node->appendLog(cmd, /*require_leader=*/true);
     if (idx == 0) {
         r.state = AppendEntriesTask::State::Failed;
         co_return r;
@@ -112,14 +112,14 @@ m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::localPut(const std::str
 
 m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::put(const std::string& key,
                                                              const std::string& value,
-                                                             uint64_t client_id, uint64_t seq) {
+                                                             ClientId client_id, ClientRequestSeq seq) {
     // 自己是 leader：直接写
     if (m_node->getState() == NodeState::State::Leader) {
         co_return co_await localPut(key, value, client_id, seq);
     }
 
     // 否则转发给当前 leader
-    const int leader = m_node->getLeaderId();
+    const NodeId leader = m_node->getLeaderId();
     if (leader < 0 || leader == m_node->getId()) {
         co_return PutResult{AppendEntriesTask::State::BadState, 0};
     }
@@ -127,7 +127,13 @@ m_sylar::Task<RaftNodeClient::PutResult> RaftNodeClient::put(const std::string& 
     auto req_bytes = std::make_shared<std::string>(
         encodePutCommand(key, value, client_id, seq));
     auto resp_bytes = std::make_shared<std::string>();
+    co_await m_node->acquirePeerRpc(leader);
+    if (m_node->getLeaderId() != leader) {
+        m_node->releasePeerRpc(leader);
+        co_return PutResult{AppendEntriesTask::State::BadState, 0};
+    }
     auto st = co_await m_node->getClient()->call(leader, "craft", "put", req_bytes, resp_bytes);
+    m_node->releasePeerRpc(leader);
     if (st != RPC::CallState::SUCCESS || resp_bytes->size() != sizeof(uint64_t)) {
         co_return PutResult{AppendEntriesTask::State::Failed, 0};
     }
@@ -169,14 +175,11 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::startElection() 
 
     if (m_node->getState() != NodeState::State::Leader) { co_return; }
 
-    // 当选后先对齐所有 follower 的日志进度（nextIndex/matchIndex），
-    // 再发 no-op；这样补日志时直接按对端真实位置分批，不需要盲退。
+    // 日志进度对齐
     co_await refreshPeerStates();
 
-    // 当选后追加一条 no-op（空命令）并复制：
-    // 它是本任期条目，被多数派确认后 commit 会一并追上所有历史日志。
-    // 否则断电/换届后 commit 会一直停在 0，直到第一条用户写入。
-    const uint64_t noop_idx = co_await m_node->appendLog("", /*require_leader=*/true);
+    // 空命令追加
+    const LogIndex noop_idx = co_await m_node->appendLog("", /*require_leader=*/true);
     if (noop_idx == 0) {
         M_SYLAR_LOG_WARN(g_logger) << "leader 追加 no-op 失败, term=" << m_node->getNodeState()->getTerm();
         co_return;
@@ -187,15 +190,15 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::startElection() 
     co_return;
 }
 
-m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::appendEntries(uint64_t begin, uint64_t count) {
-    std::vector<uint64_t> targets;
-    for (uint64_t i = 0; i < m_node->getNodeCount(); ++i) { targets.push_back(i); }
+m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::appendEntries(LogIndex begin, LogCount count) {
+    std::vector<NodeId> targets;
+    for (NodeId i = 0; i < static_cast<NodeId>(m_node->getNodeCount()); ++i) { targets.push_back(i); }
 
     co_return co_await appendEntriesTo(targets, begin, count);
 }
 
 m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::appendEntriesTo
-                (const std::vector<uint64_t>& target, uint64_t begin, uint64_t count) {
+                (const std::vector<NodeId>& target, LogIndex begin, LogCount count) {
     auto task = std::make_shared<AppendEntriesTask>(m_node, begin, count);
     task->setTarget(target);
     co_await task->run(nullptr, nullptr);
@@ -205,10 +208,10 @@ m_sylar::Task<AppendEntriesTask::State> RaftNodeClient::appendEntriesTo
 m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::heartBeat() {
     if (m_node->getState() != NodeState::State::Leader) { co_return; }
 
-    std::vector<uint64_t> targets;
-    for (uint64_t i = 0; i < m_node->getNodeCount(); ++i) { targets.push_back(i); }
+    std::vector<NodeId> targets;
+    for (NodeId i = 0; i < static_cast<NodeId>(m_node->getNodeCount()); ++i) { targets.push_back(i); }
 
-    const uint64_t log_idx = co_await m_node->getLastLogIdx();   // 锁内取
+    const LogIndex log_idx = co_await m_node->getLastLogIdx();   // 锁内取
 
     // count == 0：空包心跳
     auto task = std::make_shared<AppendEntriesTask>(m_node, log_idx, 0);
@@ -223,7 +226,7 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::heartBeat() {
     // 有心跳发现落后：补一次真实复制（不用每个 peer 各发一次）
     bool behind = false;
     for (auto id : targets) {
-        if (id < task->getPeerStates().size() &&
+        if (id >= 0 && static_cast<size_t>(id) < task->getPeerStates().size() &&
             task->getPeerStates()[id] == AppendEntriesTask::PeerState::Behind) {
             behind = true;
             break;
@@ -239,20 +242,34 @@ m_sylar::Task<void, m_sylar::TaskBeginExecuter> RaftNodeClient::heartBeat() {
 // 当选 leader 后，主动查询每个 peer 的日志状态，交给 core 写入本地进度。
 // RPC 属于外壳职责，core 只负责"拿到状态后怎么记"。
 m_sylar::Task<void> RaftNodeClient::refreshPeerStates() {
+    const uint64_t leader_epoch = m_node->getLeaderEpoch();
     for (size_t i = 0; i < m_node->getNodeCount(); ++i) {
         if (static_cast<int>(i) == m_node->getId()) { continue; }
+        if (m_node->getState() != NodeState::State::Leader) { co_return; }
 
         auto req_bytes  = std::make_shared<std::string>();
         auto resp_bytes = std::make_shared<std::string>();
+        co_await m_node->acquirePeerRpc(static_cast<int>(i));
+        if (m_node->getState() != NodeState::State::Leader
+            || m_node->getLeaderEpoch() != leader_epoch) {
+            m_node->releasePeerRpc(static_cast<int>(i));
+            co_return;
+        }
         auto cs = co_await m_node->getClient()->call(static_cast<int>(i), "craft", "logState",
                                                      req_bytes, resp_bytes);
+        m_node->releasePeerRpc(static_cast<int>(i));
         if (cs != RPC::CallState::SUCCESS) { continue; }
+        if (m_node->getState() != NodeState::State::Leader
+            || m_node->getLeaderEpoch() != leader_epoch) {
+            co_return;
+        }
 
         craft::LogState st;
         if (!st.ParseFromString(*resp_bytes)) { continue; }
 
         co_await m_node->setPeerLogState(static_cast<int>(i),
-                                           st.last_log_index(), st.last_log_term());
+                                           st.last_log_index(), st.last_log_term(),
+                                           leader_epoch);
     }
     co_return;
 }

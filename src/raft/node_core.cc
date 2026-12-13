@@ -31,7 +31,7 @@ static std::ostream& operator<< (std::ostream& os, const SyncMessageReply& messa
 
 // 节点总控 ----------------------------------------
 // 流程控制
-m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, int node_id, const std::string& log_path) {
+m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, NodeId node_id, const std::string& log_path) {
     if (m_rpc_state != 0) {
         M_SYLAR_LOG_ERROR(g_logger) << "bad raft node state: from unexpected(uninit) to start";
     }
@@ -42,6 +42,11 @@ m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, int node_i
     m_state = std::make_shared<NodeState>();
     co_await m_state->init(node_id, m_node_count, log_path + std::to_string(node_id));
     m_peers_state.resize(m_node_count);
+    m_peer_rpc_mutexes.clear();
+    m_peer_rpc_mutexes.reserve(m_node_count);
+    for (size_t i = 0; i < m_node_count; ++i) {
+        m_peer_rpc_mutexes.emplace_back(std::make_shared<m_sylar::CoMutex>());
+    }
 
     // 初始化manager
     m_id = node_id;
@@ -53,7 +58,7 @@ m_sylar::Task<void> RaftNodeCore::init(craft::RPC::RpcDefine& define, int node_i
     co_await m_log->init(m_id, log_path + std::to_string(m_id));
 
     // 初始化client,server
-    const int peers = co_await m_mgr->getClient()->init(define, m_id);
+    co_await m_mgr->getClient()->init(define, m_id);
     int rt = co_await m_mgr->getServer()->init(define, m_id);
     if (rt == -1) {
         M_SYLAR_LOG_ERROR(g_logger) << " failed to init server";
@@ -111,7 +116,7 @@ m_sylar::Task<void> RaftNodeCore::stop() {
 
 
 
-m_sylar::Task<uint64_t> RaftNodeCore::getLastLogIdx() {
+m_sylar::Task<LogIndex> RaftNodeCore::getLastLogIdx() {
     if (m_rpc_state.load() != 2) { co_return 0; }
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
@@ -166,7 +171,7 @@ m_sylar::Task<craft::web::NodeView> RaftNodeCore::statusView() {
     co_return v;
 }
 
-m_sylar::Task<uint64_t> RaftNodeCore::appendLog(const std::string& cmd, bool require_leader) {
+m_sylar::Task<LogIndex> RaftNodeCore::appendLog(const std::string& cmd, bool require_leader) {
     LogEntry entry;
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
@@ -180,7 +185,7 @@ m_sylar::Task<uint64_t> RaftNodeCore::appendLog(const std::string& cmd, bool req
     entry.set_command(cmd);
     getNodeLog()->appendLog(entry);
 
-    uint64_t idx = getNodeLog()->getLastLogIdx();
+    LogIndex idx = getNodeLog()->getLastLogIdx();
     if (m_sylar::IOState::SUCCESS != m_log->persistLog(idx)) {
         m_log->truncateFrom(idx);
         M_SYLAR_LOG_ERROR(g_logger) << "日志添加失败";
@@ -251,7 +256,7 @@ m_sylar::Task<void> RaftNodeCore::handleAppendEntries
 
         // 日志和任期匹配,进行日志复制
         // 日志追加
-        for (uint64_t i = 0; i < entries.entries_size(); i++) {
+        for (int i = 0; i < entries.entries_size(); i++) {
             if (m_log->getTermAt(entries.prev_log_index() + i + 1).has_value() &&
                 entries.entries(i).term() == m_log->getTermAt(entries.prev_log_index() + i + 1)) {
                 continue;
@@ -285,7 +290,6 @@ m_sylar::Task<void> RaftNodeCore::handleAppendEntries
         }
 
 
-        w_lock.unlock();
         resp.set_id(req->id());
         resp.set_code(static_cast<int>(RPC::RpcCode::OK));
         co_await session->co_sendRpcMessage(resp);
@@ -293,19 +297,19 @@ m_sylar::Task<void> RaftNodeCore::handleAppendEntries
     co_return;
 }
 
-uint64_t RaftNodeCore::getPeerNextIndex(int id) const {
+LogIndex RaftNodeCore::getPeerNextIndex(NodeId id) const {
     return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
            ? m_peers_state[id].next_index : 0;
 }
-uint64_t RaftNodeCore::getPeerMatchIndex(int id) const {
+LogIndex RaftNodeCore::getPeerMatchIndex(NodeId id) const {
     return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
            ? m_peers_state[id].match_index : 0;
 }
-uint64_t RaftNodeCore::getPeerLastLogIndex(int id) const {
+LogIndex RaftNodeCore::getPeerLastLogIndex(NodeId id) const {
     return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
            ? m_peers_state[id].last_log_index : 0;
 }
-uint64_t RaftNodeCore::getPeerLastLogTerm(int id) const {
+Term RaftNodeCore::getPeerLastLogTerm(NodeId id) const {
     return (id >= 0 && static_cast<size_t>(id) < m_peers_state.size())
            ? m_peers_state[id].last_log_term : 0;
 }
@@ -353,14 +357,22 @@ m_sylar::Task<AppendEntriesReply> RaftNodeCore::handleHeartBeat(const AppendEntr
 
 
 
-m_sylar::Task<bool> RaftNodeCore::becomeFollower(uint64_t term) {
+m_sylar::Task<bool> RaftNodeCore::becomeFollower(Term term) {
+    const auto old_role = m_state->getState();
+    const Term old_term = m_state->getTerm();
     m_leader_id.store(-1, std::memory_order_release);      // 下台后 leader 未知，等心跳再更新
     if (m_state->getState() == NodeState::State::Follower && term == m_state->getTerm()) {
         m_recent_leader_heart = m_sylar::GetCurrentTime_ms();
         co_return true;
     }
     // 定时器由外壳按角色自行判断，core 只维护时间状态
-    co_return co_await m_state->becomeFollower(term);
+    const bool ok = co_await m_state->becomeFollower(term);
+    if (ok && (old_role != NodeState::State::Follower || old_term != term)) {
+        // 使旧 Leader/Candidate 任务失效；已经发出的网络请求仍可返回，
+        // 但返回结果不能再更新当前节点的复制状态。
+        m_leader_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
+    co_return ok;
 }
 
 m_sylar::Task<bool>  RaftNodeCore::becomeCandidate() {
@@ -370,7 +382,11 @@ m_sylar::Task<bool>  RaftNodeCore::becomeCandidate() {
 
     m_recent_leader_heart = m_sylar::GetCurrentTime_ms();   // 本轮选举已开始，重置截止时间
     m_leader_id.store(-1, std::memory_order_release);
-    co_return co_await m_state->becomeCandidate();
+    const bool ok = co_await m_state->becomeCandidate();
+    if (ok) {
+        m_leader_epoch.fetch_add(1, std::memory_order_acq_rel);
+    }
+    co_return ok;
 
 }
 
@@ -381,11 +397,48 @@ m_sylar::Task<bool>  RaftNodeCore::becomeLeader() {
     bool rt = co_await m_state->becomeLeader();
     if (!rt) {co_return rt; }
     m_leader_id.store(m_id, std::memory_order_release);
+    m_leader_epoch.fetch_add(1, std::memory_order_acq_rel);
 
     // TODO 发送no - op日志
     co_return true;
 }
 
+
+m_sylar::Task<void> RaftNodeCore::acquirePeerRpc(NodeId id) {
+    if (id < 0 || static_cast<size_t>(id) >= m_peer_rpc_mutexes.size()
+        || !m_peer_rpc_mutexes[id]) {
+        co_return;
+    }
+    co_await m_peer_rpc_mutexes[id]->lock();
+    co_return;
+}
+
+void RaftNodeCore::releasePeerRpc(NodeId id) {
+    if (id < 0 || static_cast<size_t>(id) >= m_peer_rpc_mutexes.size()
+        || !m_peer_rpc_mutexes[id]) {
+        return;
+    }
+    m_peer_rpc_mutexes[id]->unlock();
+}
+
+ReplicationSeq RaftNodeCore::beginPeerReplication(NodeId id) {
+    if (id < 0 || static_cast<size_t>(id) >= m_peers_state.size()) {
+        return 0;
+    }
+    return ++m_peers_state[id].replication_seq;
+}
+
+ReplicationSeq RaftNodeCore::getPeerReplicationSeq(NodeId id) const {
+    if (id < 0 || static_cast<size_t>(id) >= m_peers_state.size()) {
+        return 0;
+    }
+    return m_peers_state[id].replication_seq;
+}
+
+bool RaftNodeCore::isPeerReplicationCurrent(NodeId id, ReplicationSeq seq) const {
+    return id >= 0 && static_cast<size_t>(id) < m_peers_state.size()
+        && seq != 0 && m_peers_state[id].replication_seq == seq;
+}
 
 // ==================== 日志状态同步 ====================
 
@@ -418,16 +471,22 @@ m_sylar::Task<void> RaftNodeCore::handleLogState(std::shared_ptr<RPC::Request> r
     co_return;
 }
 
-m_sylar::Task<void> RaftNodeCore::setPeerLogState(int id, uint64_t last_index,
-                                                     uint64_t last_term) {
+m_sylar::Task<void> RaftNodeCore::setPeerLogState(NodeId id, LogIndex last_index,
+                                                  Term last_term,
+                                                  LeaderEpoch expected_leader_epoch) {
     m_sylar::CoUniqueLock w_lock(m_mutex);
     co_await w_lock.lock();
+    if (expected_leader_epoch != 0
+        && (m_state->getState() != NodeState::State::Leader
+            || m_leader_epoch.load(std::memory_order_acquire) != expected_leader_epoch)) {
+        co_return;
+    }
     setPeerProgress(id, last_index, last_term, last_index + 1, 0, PeerState::State::Init);
     co_return;
 }
 
-void RaftNodeCore::setPeerProgress(int id, uint64_t last_index, uint64_t last_term,
-                                  uint64_t next_index, uint64_t match_index, PeerState::State state) {
+void RaftNodeCore::setPeerProgress(NodeId id, LogIndex last_index, Term last_term,
+                                   LogIndex next_index, LogIndex match_index, PeerState::State state) {
     if (id < 0 || static_cast<size_t>(id) >= m_peers_state.size()) { return; }
     m_peers_state[id].last_log_index = last_index;
     m_peers_state[id].last_log_term  = last_term;

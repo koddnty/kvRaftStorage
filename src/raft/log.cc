@@ -181,7 +181,7 @@ static bool decodeState(const std::string& in, PersistentState& out) {
     return true;
 }
 
-m_sylar::Task<StateMeta::State> StateMeta::load(int id, const std::string& dir, const std::string& name) {
+m_sylar::Task<StateMeta::State> StateMeta::load(NodeId id, const std::string& dir, const std::string& name) {
     // changed: dir 为状态文件所在目录（与段文件目录一致），实际路径 {dir}/{id}_{name}
     std::string d = dir;
     if (!d.empty() && d.back() != '/') { d += '/'; }
@@ -442,7 +442,7 @@ m_sylar::IOState NodeLog::flushWriteSeg(bool sync_data) {
 }
 
 // ------------------------------------------------------------------ NodeLog：初始化/恢复
-m_sylar::Task<m_sylar::IOState> NodeLog::init(int node_id, const std::string& dir_path) {
+m_sylar::Task<m_sylar::IOState> NodeLog::init(NodeId node_id, const std::string& dir_path) {
     m_node_id = node_id;
     m_dir = dir_path.empty() ? std::string(".") : dir_path;      // changed: 段文件目录
     m_segs.clear();
